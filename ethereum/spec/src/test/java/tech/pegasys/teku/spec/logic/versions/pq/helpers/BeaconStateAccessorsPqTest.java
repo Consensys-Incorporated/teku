@@ -53,6 +53,7 @@ import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.logic.common.helpers.MathHelpers;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq.CoreRank;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 import tech.pegasys.teku.xmss.XmssSignature;
 
@@ -91,6 +92,16 @@ class BeaconStateAccessorsPqTest {
         .isEqualTo(
             Bytes32.fromHexString(
                 "0xe21c31f08e6a0288ef2806c4834800c1360ef3893ee6904c502171965bc9bed3"));
+  }
+
+  @Test
+  void buildersHaveNoBlsKey() {
+    final BeaconStatePq withBuilder =
+        state.updatedPq(
+            mutable ->
+                mutable.getBuilders().append(new DataStructureUtil(spec).builderBuilder().build()));
+
+    assertThat(accessors.getBuilderPubKey(withBuilder, UInt64.ZERO)).isEmpty();
   }
 
   @Test

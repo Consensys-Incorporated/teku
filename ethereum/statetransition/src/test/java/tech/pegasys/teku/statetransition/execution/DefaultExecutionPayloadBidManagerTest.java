@@ -221,6 +221,37 @@ public class DefaultExecutionPayloadBidManagerTest {
   }
 
   @Test
+  public void fallsBackToLocalSelfBuiltBidWhenCircuitBreakerFails() {
+    final UInt64 slot = UInt64.valueOf(10);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final Bytes32 parentBlockHash = dataStructureUtil.randomBytes32();
+    final BeaconStateGloas state = stateAtSlot(slot);
+    final SignedExecutionPayloadBid localBid =
+        createBid(slot, parentRoot, parentBlockHash, UInt64.valueOf(100));
+    final BidForBlock localBidForBlock = new BidForBlock(localBid, UInt256.ONE, Optional.empty());
+
+    when(executionPayloadBidCircuitBreaker.isEngaged(parentRoot, state))
+        .thenThrow(new UnsupportedOperationException("A PQ builder has no BLS public key"));
+    when(bidSelector.selectBestBidForBlock(
+            argThat(Optional::isPresent), eq(Optional.empty()), any(), eq(slot)))
+        .thenReturn(localBidForBlock);
+
+    final BidForBlock result =
+        SafeFutureAssert.safeJoin(
+            executionPayloadBidManager.getBidForBlock(
+                parentRoot,
+                parentBlockHash,
+                emptyParentExecutionRequests(),
+                state,
+                SafeFuture.completedFuture(randomGetPayloadResponse(slot, parentBlockHash)),
+                BuilderConfig.NO_OP,
+                blockProductionPerformance));
+
+    assertThat(result).isEqualTo(localBidForBlock);
+    verify(bidSelector, never()).selectBestRemoteBid(any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
   public void fallsBackToLocalSelfBuiltBidWhenNoRemoteBidIsReturned() {
     final BeaconStateGloas state = BeaconStateGloas.required(dataStructureUtil.randomBeaconState());
     final Bytes32 parentRoot = dataStructureUtil.randomBytes32();

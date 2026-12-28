@@ -409,7 +409,7 @@ public class DefaultExecutionPayloadBidManager
       final BlockProductionPerformance blockProductionPerformance) {
     final UInt64 slot = state.getSlot();
     final SafeFuture<Optional<RemoteBid>> remoteBidFuture;
-    if (executionPayloadBidCircuitBreaker.isEngaged(parentRoot, state)) {
+    if (isCircuitBreakerEngaged(parentRoot, state)) {
       LOG.info("Builder circuit breaker engaged for block at slot {}; self-building", slot);
       remoteBidFuture = SafeFuture.completedFuture(Optional.empty());
     } else {
@@ -475,6 +475,17 @@ public class DefaultExecutionPayloadBidManager
         remoteBidFuture,
         (maybeLocalBid, maybeRemoteBid) ->
             bidSelector.selectBestBidForBlock(maybeLocalBid, maybeRemoteBid, builderConfig, slot));
+  }
+
+  // A failing circuit breaker leaves the block to the local bid
+  private boolean isCircuitBreakerEngaged(final Bytes32 parentRoot, final BeaconState state) {
+    try {
+      return executionPayloadBidCircuitBreaker.isEngaged(parentRoot, state);
+    } catch (final RuntimeException e) {
+      LOG.warn(
+          "Builder circuit breaker failed for block at slot {}; self-building", state.getSlot(), e);
+      return true;
+    }
   }
 
   /**

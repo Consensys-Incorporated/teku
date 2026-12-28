@@ -31,12 +31,16 @@ import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 
 public class GloasExecutionPayloadBidCircuitBreaker implements ExecutionPayloadBidCircuitBreaker {
   private static final Logger LOG = LogManager.getLogger();
@@ -223,9 +227,8 @@ public class GloasExecutionPayloadBidCircuitBreaker implements ExecutionPayloadB
       final BeaconState state,
       final int consecutiveUnavailablePayloads) {
     final BlockPayloadStatus blockPayloadStatus = observedBlock.blockPayloadStatus();
-    final Optional<BLSPublicKey> maybeBuilderPubKey =
-        spec.getBuilderPubKey(state, observedBlock.builderIndex());
-    if (maybeBuilderPubKey.isEmpty()) {
+    final Optional<Bytes48> maybeBuilderKey = getBuilderKey(state, observedBlock.builderIndex());
+    if (maybeBuilderKey.isEmpty()) {
       return;
     }
 
@@ -241,9 +244,8 @@ public class GloasExecutionPayloadBidCircuitBreaker implements ExecutionPayloadB
             (__, existingStatus) -> {
               // Builder indices are reusable. This check resets the builder status if the public
               // key associated to the builder index has changed
-              if (existingStatus == null
-                  || !existingStatus.isForBuilder(maybeBuilderPubKey.get())) {
-                return new BuilderCircuitBreakerStatus(maybeBuilderPubKey.get());
+              if (existingStatus == null || !existingStatus.isForBuilder(maybeBuilderKey.get())) {
+                return new BuilderCircuitBreakerStatus(maybeBuilderKey.get());
               }
               return existingStatus;
             });
@@ -271,10 +273,9 @@ public class GloasExecutionPayloadBidCircuitBreaker implements ExecutionPayloadB
       return Optional.empty();
     }
 
-    final Optional<BLSPublicKey> maybeCurrentBuilderPubKey =
-        spec.getBuilderPubKey(state, builderIndex);
-    if (maybeCurrentBuilderPubKey.isEmpty()
-        || !builderStatus.isForBuilder(maybeCurrentBuilderPubKey.get())) {
+    final Optional<Bytes48> maybeCurrentBuilderKey = getBuilderKey(state, builderIndex);
+    if (maybeCurrentBuilderKey.isEmpty()
+        || !builderStatus.isForBuilder(maybeCurrentBuilderKey.get())) {
       LOG.debug(
           "Clearing builder circuit breaker status for builder index {} at slot {} because the index is no longer associated with the tracked builder public key",
           builderIndex,
@@ -284,6 +285,22 @@ public class GloasExecutionPayloadBidCircuitBreaker implements ExecutionPayloadB
     }
 
     return Optional.of(builderStatus);
+  }
+
+  // Tells a reused builder index apart: the builder's BLS key, or an Izar builder's XMSS key in 48
+  // bytes (XMSS_DEPOSIT_PREFIX and the key), which never starts like a compressed BLS key
+  private Optional<Bytes48> getBuilderKey(final BeaconState state, final UInt64 builderIndex) {
+    return state
+        .toVersionGloas()
+        .map(BeaconStateGloas::getBuilders)
+        .filter(builders -> builderIndex.isLessThan(builders.size()))
+        .map(builders -> builders.get(builderIndex.intValue()))
+        .flatMap(
+            builder ->
+                builder instanceof BuilderPq builderPq
+                    ? Optional.of(MiscHelpersPq.computeRequestPubkey(builderPq.getXmssPublicKey()))
+                    : spec.getBuilderPubKey(state, builderIndex)
+                        .map(BLSPublicKey::toBytesCompressed));
   }
 
   private Optional<BlockPayloadStatus> getBlockPayloadStatus(final Bytes32 blockRoot) {
@@ -365,16 +382,16 @@ public class GloasExecutionPayloadBidCircuitBreaker implements ExecutionPayloadB
   }
 
   private static class BuilderCircuitBreakerStatus {
-    private final BLSPublicKey builderPubKey;
+    private final Bytes48 builderKey;
     private final Deque<PayloadFault> payloadFaults = new ArrayDeque<>();
     private UInt64 banUntilSlot = UInt64.ZERO;
 
-    private BuilderCircuitBreakerStatus(final BLSPublicKey builderPubKey) {
-      this.builderPubKey = builderPubKey;
+    private BuilderCircuitBreakerStatus(final Bytes48 builderKey) {
+      this.builderKey = builderKey;
     }
 
-    private boolean isForBuilder(final BLSPublicKey builderPubKey) {
-      return this.builderPubKey.equals(builderPubKey);
+    private boolean isForBuilder(final Bytes48 builderKey) {
+      return this.builderKey.equals(builderKey);
     }
 
     private void recordFault(final PayloadFault payloadFault) {

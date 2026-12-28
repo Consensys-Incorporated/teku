@@ -74,6 +74,21 @@ class GossipValidationHelperIzarTest {
     verify(recentChainData, never()).retrieveCheckpointState(any());
   }
 
+  @Test
+  void rejectsABlsSignatureFromAnIzarBuilder() {
+    final DataStructureUtil izarDataStructureUtil =
+        new DataStructureUtil(TestSpecFactory.createMinimalPq());
+    final BeaconState izarState = izarDataStructureUtil.stateBuilderPq(10, 1, 10).build();
+
+    assertThat(
+            helper.isSignatureValidWithRespectToBuilderIndex(
+                izarDataStructureUtil.randomBytes32(),
+                UInt64.ZERO,
+                izarDataStructureUtil.randomSignature(),
+                izarState))
+        .isFalse();
+  }
+
   private void givenHead(final BeaconState state) {
     when(recentChainData.getChainHead()).thenReturn(Optional.of(chainHead));
     when(chainHead.getRoot()).thenReturn(headRoot);

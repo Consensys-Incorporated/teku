@@ -30,6 +30,7 @@ import java.util.function.IntFunction;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszUInt64List;
@@ -337,6 +338,13 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     return BeaconStateCache.getTransitionCaches(state)
         .getXmssValidatorIndexCache()
         .getValidatorIndex(state, pubkey);
+  }
+
+  /** Empty: an Izar builder has an XMSS key and no BLS key. */
+  @Override
+  public Optional<BLSPublicKey> getBuilderPubKey(
+      final BeaconState state, final UInt64 builderIndex) {
+    return Optional.empty();
   }
 
   /**

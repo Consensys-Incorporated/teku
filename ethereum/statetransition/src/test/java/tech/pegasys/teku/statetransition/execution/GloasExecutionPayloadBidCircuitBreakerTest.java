@@ -32,11 +32,14 @@ import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrate
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class GloasExecutionPayloadBidCircuitBreakerTest {
 
   private final Spec spec = TestSpecFactory.createMainnetGloas();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+  private final Spec izarSpec = TestSpecFactory.createMinimalPq();
+  private final DataStructureUtil izarDataStructureUtil = new DataStructureUtil(izarSpec);
   private final ReadOnlyForkChoiceStrategy forkChoiceStrategy =
       mock(ReadOnlyForkChoiceStrategy.class);
   private final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
@@ -237,6 +240,34 @@ public class GloasExecutionPayloadBidCircuitBreakerTest {
   }
 
   @Test
+  public void shouldBanIzarBuilderByItsXmssKey() {
+    final GloasExecutionPayloadBidCircuitBreaker circuitBreaker =
+        createCircuitBreaker(izarSpec, 4, 0, 0);
+    final XmssPublicKey builderKey = izarDataStructureUtil.randomXmssPublicKey();
+    setAncestor(circuitBreaker, 9, unavailablePayload(), builderIndex.intValue());
+
+    final BeaconState state = izarStateAtSlotWithBuilderKey(10, builderKey);
+    assertThat(circuitBreaker.isEngaged(parentRoot, state)).isFalse();
+    assertThat(circuitBreaker.isBuilderAllowed(builderIndex, state)).isFalse();
+  }
+
+  @Test
+  public void shouldIgnoreBanWhenIzarBuilderIndexIsReusedForDifferentKey() {
+    final GloasExecutionPayloadBidCircuitBreaker circuitBreaker =
+        createCircuitBreaker(izarSpec, 4, 0, 0);
+    final BeaconState originalBuilderState =
+        izarStateAtSlotWithBuilderKey(10, izarDataStructureUtil.randomXmssPublicKey());
+    final BeaconState replacementBuilderState =
+        izarStateAtSlotWithBuilderKey(10, izarDataStructureUtil.randomXmssPublicKey());
+    setAncestor(circuitBreaker, 9, unavailablePayload(), builderIndex.intValue());
+
+    assertThat(circuitBreaker.isEngaged(parentRoot, originalBuilderState)).isFalse();
+    assertThat(circuitBreaker.isBuilderAllowed(builderIndex, originalBuilderState)).isFalse();
+
+    assertThat(circuitBreaker.isBuilderAllowed(builderIndex, replacementBuilderState)).isTrue();
+  }
+
+  @Test
   public void shouldPruneTrackedBlockPayloadStatusesWhenRecordingImportedBlocks() {
     final GloasExecutionPayloadBidCircuitBreaker circuitBreaker = createCircuitBreaker(4, 1, 1);
 
@@ -249,6 +280,15 @@ public class GloasExecutionPayloadBidCircuitBreakerTest {
   }
 
   private GloasExecutionPayloadBidCircuitBreaker createCircuitBreaker(
+      final int faultInspectionWindow,
+      final int allowedFaults,
+      final int consecutiveAllowedFaults) {
+    return createCircuitBreaker(
+        spec, faultInspectionWindow, allowedFaults, consecutiveAllowedFaults);
+  }
+
+  private GloasExecutionPayloadBidCircuitBreaker createCircuitBreaker(
+      final Spec spec,
       final int faultInspectionWindow,
       final int allowedFaults,
       final int consecutiveAllowedFaults) {
@@ -337,5 +377,20 @@ public class GloasExecutionPayloadBidCircuitBreakerTest {
                     .set(
                         builderIndex.intValue(),
                         dataStructureUtil.builderBuilder().publicKey(builderPubkey).build()));
+  }
+
+  private BeaconState izarStateAtSlotWithBuilderKey(
+      final int slot, final XmssPublicKey builderKey) {
+    return izarDataStructureUtil
+        .stateBuilderPq(10, 13, 10)
+        .slot(UInt64.valueOf(slot))
+        .build()
+        .updated(
+            state ->
+                MutableBeaconStateGloas.required(state)
+                    .getBuilders()
+                    .set(
+                        builderIndex.intValue(),
+                        izarDataStructureUtil.builderBuilder().xmssPublicKey(builderKey).build()));
   }
 }
