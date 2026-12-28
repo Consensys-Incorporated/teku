@@ -355,8 +355,6 @@ public class BeaconChainController extends Service implements BeaconChainControl
 
   protected static final String KEY_VALUE_STORE_SUBDIRECTORY = "kvstore";
 
-  private static final long MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES = 256L * 1024 * 1024;
-
   protected volatile BeaconChainConfiguration beaconConfig;
   protected volatile Spec spec;
   protected volatile Function<UInt64, BeaconBlockBodySchema<?>> beaconBlockSchemaSupplier;
@@ -1017,7 +1015,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
               metricsSystem,
               timeProvider);
       final PendingDataColumnSidecarPool pendingDataColumnSidecars =
-          new PendingDataColumnSidecarPool(MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES);
+          poolFactory.createPendingDataColumnSidecarPool();
       final DataColumnSidecarManagerImpl dataColumnSidecarManagerImpl =
           new DataColumnSidecarManagerImpl(
               dataColumnSidecarGossipValidator,
