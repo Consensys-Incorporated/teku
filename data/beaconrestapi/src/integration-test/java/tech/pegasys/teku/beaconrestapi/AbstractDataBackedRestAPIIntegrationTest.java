@@ -98,6 +98,7 @@ import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeContributionPool;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeMessagePool;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.SignedBlsToExecutionChangeValidator;
 import tech.pegasys.teku.statetransition.validatorcache.ActiveValidatorCache;
 import tech.pegasys.teku.statetransition.validatorcache.ActiveValidatorChannel;
@@ -126,6 +127,8 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
 
   protected Spec spec;
   protected SpecConfig specConfig;
+  protected AttesterSlashingRejection attesterSlashingRejection =
+      AttesterSlashingRejection.DISABLED;
 
   private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
   private static final MediaType SSZ = MediaType.parse("application/octet-stream");
@@ -310,6 +313,7 @@ public abstract class AbstractDataBackedRestAPIIntegrationTest {
             .activeValidatorChannel(activeValidatorChannel)
             .attestationPool(attestationPool)
             .attesterSlashingPool(attesterSlashingPool)
+            .attesterSlashingRejection(attesterSlashingRejection)
             .proposerSlashingPool(proposerSlashingPool)
             .voluntaryExitPool(voluntaryExitPool)
             .blsToExecutionChangePool(blsToExecutionChangePool)

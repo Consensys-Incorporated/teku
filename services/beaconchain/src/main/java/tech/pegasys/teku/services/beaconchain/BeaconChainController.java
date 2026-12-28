@@ -1703,6 +1703,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             .activeValidatorChannel(
                 eventChannels.getPublisher(ActiveValidatorChannel.class, beaconAsyncRunner))
             .attesterSlashingPool(attesterSlashingPool)
+            .attesterSlashingRejection(beaconConfig.attesterSlashingRejection())
             .proposerSlashingPool(proposerSlashingPool)
             .voluntaryExitPool(voluntaryExitPool)
             .blsToExecutionChangePool(blsToExecutionChangePool)

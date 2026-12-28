@@ -32,6 +32,8 @@ public enum AttesterSlashingRejection {
   public static final String BLOCK_REJECTED =
       "Block contains an attester slashing (disabled by EIP-8560)";
   public static final String SLASHING_IGNORED = "Attester slashings are disabled (EIP-8560)";
+  public static final String SLASHING_REJECTED =
+      "Attester slashings are disabled (EIP-8560) and are not accepted";
 
   /** Whether attester slashings are disabled at the given slot. */
   public boolean appliesAt(final Spec spec, final UInt64 slot) {

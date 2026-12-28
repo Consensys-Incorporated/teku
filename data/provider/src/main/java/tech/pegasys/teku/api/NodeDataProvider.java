@@ -65,6 +65,7 @@ import tech.pegasys.teku.statetransition.forkchoice.ProposersDataManager;
 import tech.pegasys.teku.statetransition.forkchoice.RegisteredValidatorInfo;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeContributionPool;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.statetransition.validatorcache.ActiveValidatorChannel;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -74,6 +75,7 @@ public class NodeDataProvider {
   private static final Logger LOG = LogManager.getLogger();
   private final AggregatingAttestationPool attestationPool;
   private final OperationPool<AttesterSlashing> attesterSlashingPool;
+  private final AttesterSlashingRejection attesterSlashingRejection;
   private final OperationPool<ProposerSlashing> proposerSlashingPool;
   private final OperationPool<SignedVoluntaryExit> voluntaryExitPool;
   private final OperationPool<SignedBlsToExecutionChange> blsToExecutionChangePool;
@@ -94,6 +96,7 @@ public class NodeDataProvider {
   public NodeDataProvider(
       final AggregatingAttestationPool attestationPool,
       final OperationPool<AttesterSlashing> attesterSlashingsPool,
+      final AttesterSlashingRejection attesterSlashingRejection,
       final OperationPool<ProposerSlashing> proposerSlashingPool,
       final OperationPool<SignedVoluntaryExit> voluntaryExitPool,
       final OperationPool<SignedBlsToExecutionChange> blsToExecutionChangePool,
@@ -112,6 +115,7 @@ public class NodeDataProvider {
       final Spec spec) {
     this.attestationPool = attestationPool;
     this.attesterSlashingPool = attesterSlashingsPool;
+    this.attesterSlashingRejection = attesterSlashingRejection;
     this.proposerSlashingPool = proposerSlashingPool;
     this.voluntaryExitPool = voluntaryExitPool;
     this.blsToExecutionChangePool = blsToExecutionChangePool;
@@ -268,6 +272,13 @@ public class NodeDataProvider {
 
   public SafeFuture<InternalValidationResult> postAttesterSlashing(
       final AttesterSlashing slashing) {
+    if (recentChainData
+        .getCurrentSlot()
+        .map(slot -> attesterSlashingRejection.appliesAt(spec, slot))
+        .orElse(false)) {
+      return SafeFuture.failedFuture(
+          new BadRequestException(AttesterSlashingRejection.SLASHING_REJECTED));
+    }
     return attesterSlashingPool.addLocal(slashing);
   }
 
