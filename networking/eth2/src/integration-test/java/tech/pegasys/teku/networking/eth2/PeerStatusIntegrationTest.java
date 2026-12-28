@@ -250,6 +250,61 @@ public class PeerStatusIntegrationTest {
     waitFor(() -> assertThat(network2.getPeerCount()).isZero());
   }
 
+  @Test
+  public void shouldKeepPeerThatSwitchesToNewForkFirst() throws Exception {
+    final UInt64 forkEpoch = UInt64.ONE;
+    final Spec forkSpec = TestSpecFactory.createMinimalWithAltairForkEpoch(forkEpoch);
+    final UInt64 forkSlot = forkSpec.computeStartSlotAtEpoch(forkEpoch);
+    final StorageSystem system1 = createStorageSystem(forkSpec);
+    final StorageSystem system2 = createStorageSystem(forkSpec);
+    system1.chainUpdater().setCurrentSlot(forkSlot.minus(1));
+    system2.chainUpdater().setCurrentSlot(forkSlot.minus(1));
+    final StubTimeProvider timeProvider =
+        StubTimeProvider.withTimeInSeconds(
+            forkSpec.computeTimeAtSlot(
+                forkSlot.minus(1), system1.recentChainData().getGenesisTime()));
+
+    final Eth2P2PNetwork network1 =
+        networkFactory
+            .builder()
+            .spec(forkSpec)
+            .rpcEncoding(rpcEncoding)
+            .recentChainData(system1.recentChainData())
+            .timeProvider(timeProvider)
+            .startNetwork();
+    final Eth2P2PNetwork network2 =
+        networkFactory
+            .builder()
+            .spec(forkSpec)
+            .rpcEncoding(rpcEncoding)
+            .recentChainData(system2.recentChainData())
+            .timeProvider(timeProvider)
+            .startNetwork();
+    waitFor(network1.connect(network1.createPeerAddress(network2.getNodeAddresses().get(0))));
+    waitFor(
+        () -> {
+          assertThat(network1.getPeerCount()).isEqualTo(1);
+          assertThat(network2.getPeerCount()).isEqualTo(1);
+        });
+    final Eth2Peer network1ViewOfPeer2 = network1.getPeer(network2.getNodeId()).orElseThrow();
+    final Eth2Peer network2ViewOfPeer1 = network2.getPeer(network1.getNodeId()).orElseThrow();
+
+    // The fork slot starts, but only node 1 has ticked its store when it refreshes its status
+    timeProvider.advanceTimeByMillis(forkSpec.getSlotDurationMillis(forkSlot.minus(1)));
+    system1.chainUpdater().setCurrentSlot(forkSlot);
+    final Bytes4 newForkDigest = system1.recentChainData().getCurrentForkDigest().orElseThrow();
+    final Bytes4 oldForkDigest = system2.recentChainData().getCurrentForkDigest().orElseThrow();
+    assertThat(newForkDigest).isNotEqualTo(oldForkDigest);
+
+    final PeerStatus statusOfPeer2 = waitFor(network1ViewOfPeer2.sendStatus());
+
+    assertThat(statusOfPeer2.getForkDigest()).isEqualTo(oldForkDigest);
+    waitFor(
+        () -> assertThat(network2ViewOfPeer1.getStatus().getForkDigest()).isEqualTo(newForkDigest));
+    assertThat(network1ViewOfPeer2.isConnected()).isTrue();
+    assertThat(network2ViewOfPeer1.isConnected()).isTrue();
+  }
+
   private void assertStatusMatchesStorage(
       final RecentChainData storageClient, final PeerStatus status) {
     final BeaconState state = safeJoin(storageClient.getBestState().orElseThrow());
@@ -277,6 +332,10 @@ public class PeerStatusIntegrationTest {
   }
 
   private StorageSystem createStorageSystem() {
+    return createStorageSystem(spec);
+  }
+
+  private StorageSystem createStorageSystem(final Spec spec) {
     final StorageSystem system =
         InMemoryStorageSystemBuilder.create()
             .specProvider(spec)

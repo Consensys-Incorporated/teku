@@ -34,6 +34,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.state.AnchorPoint;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
+import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class PeerChainValidator {
   private static final Logger LOG = LogManager.getLogger();
@@ -183,7 +184,8 @@ public class PeerChainValidator {
 
   private boolean isForkValid(final Eth2Peer peer, final PeerStatus status) {
     final Bytes4 expectedForkDigest = chainDataClient.getCurrentForkDigest().orElseThrow();
-    if (!Objects.equals(expectedForkDigest, status.getForkDigest())) {
+    if (!Objects.equals(expectedForkDigest, status.getForkDigest())
+        && !isForkDigestWithinClockDisparity(status.getForkDigest())) {
       LOG.trace(
           "Peer's fork ({}) differs from our fork ({}): {}",
           status.getForkDigest(),
@@ -193,6 +195,25 @@ public class PeerChainValidator {
     }
 
     return true;
+  }
+
+  /**
+   * Peers don't switch to a new fork digest at exactly the same time as we do, and our own switch
+   * waits for the next tick of the fork choice store time. So also accept the fork digests that
+   * apply at the wall clock time with a MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance either way.
+   */
+  private boolean isForkDigestWithinClockDisparity(final Bytes4 forkDigest) {
+    final UInt64 currentTimeMillis = timeProvider.getTimeInMillis();
+    final int clockDisparity = spec.getNetworkingConfig().getMaximumGossipClockDisparity();
+    return forkDigest.equals(getForkDigestAtTime(currentTimeMillis.minusMinZero(clockDisparity)))
+        || forkDigest.equals(getForkDigestAtTime(currentTimeMillis.plus(clockDisparity)));
+  }
+
+  private Bytes4 getForkDigestAtTime(final UInt64 timeMillis) {
+    final RecentChainData recentChainData = chainDataClient.getRecentChainData();
+    final UInt64 slot =
+        spec.getCurrentSlotFromTimeMillis(timeMillis, recentChainData.getGenesisTimeMillis());
+    return recentChainData.getForkDigest(spec.computeEpochAtSlot(slot));
   }
 
   private SafeFuture<Boolean> isConsistentWithRequiredCheckpoint(

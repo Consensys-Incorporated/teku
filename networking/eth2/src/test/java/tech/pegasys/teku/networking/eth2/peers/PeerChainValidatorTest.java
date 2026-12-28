@@ -50,6 +50,8 @@ import tech.pegasys.teku.storage.store.UpdatableStore;
 
 public class PeerChainValidatorTest {
   private static final UInt64 GENESIS_TIME = UInt64.valueOf(1_000);
+  private static final int CLOCK_DISPARITY =
+      TestSpecFactory.createDefault().getNetworkingConfig().getMaximumGossipClockDisparity();
 
   private final Spec spec = TestSpecFactory.createDefault();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
@@ -61,6 +63,8 @@ public class PeerChainValidatorTest {
 
   private final Bytes4 remoteForkDigest = dataStructureUtil.randomBytes4();
   private final Bytes4 otherForkDigest = dataStructureUtil.randomBytes4();
+  private final Bytes4 oldForkDigest = dataStructureUtil.randomBytes4();
+  private final Bytes4 newForkDigest = dataStructureUtil.randomBytes4();
 
   private final UInt64 remoteFinalizedEpoch = UInt64.valueOf(10L);
   private final UInt64 earlierEpoch = UInt64.valueOf(8L);
@@ -311,6 +315,58 @@ public class PeerChainValidatorTest {
     verify(peer, never()).requestBlockByRoot(any());
   }
 
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("forkTransitionCases")
+  public void shouldAllowClockDisparityAtForkTransition(
+      final String description,
+      final int millisAfterFork,
+      final boolean storeIsOnNewFork,
+      final boolean peerIsOnNewFork,
+      final boolean expectedValid) {
+    final UInt64 forkEpoch = laterEpoch.plus(1);
+    forkTransitionAtEpoch(forkEpoch);
+    finalizedCheckpointsMatch();
+    when(combinedChainData.getCurrentForkDigest())
+        .thenReturn(Optional.of(storeIsOnNewFork ? newForkDigest : oldForkDigest));
+    // Start one slot before the fork, as the clock only moves forward
+    final UInt64 slotBeforeFork = spec.computeStartSlotAtEpoch(forkEpoch).minus(1);
+    setWallClockSlot(slotBeforeFork);
+    timeProvider.advanceTimeByMillis(spec.getSlotDurationMillis(slotBeforeFork) + millisAfterFork);
+
+    final SafeFuture<Boolean> result =
+        peerChainValidator.validate(
+            peer, statusWithForkDigest(peerIsOnNewFork ? newForkDigest : oldForkDigest));
+
+    if (expectedValid) {
+      assertPeerChainVerified(result);
+    } else {
+      assertPeerChainRejected(result, DisconnectReason.IRRELEVANT_NETWORK);
+    }
+  }
+
+  private static Stream<Arguments> forkTransitionCases() {
+    // description, millisAfterFork, storeIsOnNewFork, peerIsOnNewFork, expectedValid
+    return Stream.of(
+        Arguments.of("peer switches too early", -CLOCK_DISPARITY - 1, false, true, false),
+        Arguments.of("peer switches slightly early", -CLOCK_DISPARITY, false, true, true),
+        Arguments.of("peer switches on time, store lags", 0, false, true, true),
+        Arguments.of("peer switches on time, store lags a lot", 5_000, false, true, true),
+        Arguments.of("peer has not switched yet", 0, true, false, true),
+        Arguments.of("peer switches slightly late", CLOCK_DISPARITY - 1, true, false, true),
+        Arguments.of("peer switches too late", CLOCK_DISPARITY, true, false, false));
+  }
+
+  @Test
+  public void shouldRejectDifferentNetworkAtForkTransition() {
+    forkTransitionAtEpoch(laterEpoch);
+    setWallClockSlot(laterEpochSlot);
+    when(combinedChainData.getCurrentForkDigest()).thenReturn(Optional.of(oldForkDigest));
+
+    assertPeerChainRejected(
+        peerChainValidator.validate(peer, statusWithForkDigest(otherForkDigest)),
+        DisconnectReason.IRRELEVANT_NETWORK);
+  }
+
   @Test
   public void chainsAreInCompatible_remoteFinalizedCheckpointIsFromCurrentEpoch() {
     // Setup mocks
@@ -509,6 +565,15 @@ public class PeerChainValidatorTest {
     when(combinedChainData.getCurrentForkDigest()).thenReturn(Optional.of(otherForkDigest));
   }
 
+  private void forkTransitionAtEpoch(final UInt64 forkEpoch) {
+    when(recentChainData.getForkDigest(any(UInt64.class)))
+        .thenAnswer(
+            invocation -> {
+              final UInt64 epoch = invocation.getArgument(0);
+              return epoch.isLessThan(forkEpoch) ? oldForkDigest : newForkDigest;
+            });
+  }
+
   private void finalizedCheckpointsMatch() {
     finalizedCheckpointsMatch(true);
   }
@@ -621,6 +686,16 @@ public class PeerChainValidatorTest {
         remoteStatus.getFinalizedEpoch(),
         remoteStatus.getHeadRoot(),
         headSlot,
+        remoteStatus.getEarliestAvailableSlot());
+  }
+
+  private PeerStatus statusWithForkDigest(final Bytes4 forkDigest) {
+    return new PeerStatus(
+        forkDigest,
+        remoteStatus.getFinalizedRoot(),
+        remoteStatus.getFinalizedEpoch(),
+        remoteStatus.getHeadRoot(),
+        remoteStatus.getHeadSlot(),
         remoteStatus.getEarliestAvailableSlot());
   }
 
