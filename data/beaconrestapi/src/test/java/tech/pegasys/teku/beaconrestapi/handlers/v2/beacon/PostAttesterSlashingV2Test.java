@@ -24,6 +24,8 @@ import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.getReque
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.verifyMetadataEmptyResponse;
 import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.verifyMetadataErrorResponse;
 import static tech.pegasys.teku.spec.SpecMilestone.ELECTRA;
+import static tech.pegasys.teku.spec.SpecMilestone.GLOAS;
+import static tech.pegasys.teku.spec.SpecMilestone.HEZE;
 import static tech.pegasys.teku.spec.SpecMilestone.PHASE0;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -42,7 +44,7 @@ import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionCache;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
-@TestSpecContext(milestone = {PHASE0, ELECTRA})
+@TestSpecContext(milestone = {PHASE0, ELECTRA, GLOAS, HEZE})
 class PostAttesterSlashingV2Test extends AbstractMigratedBeaconHandlerTest {
 
   private SpecMilestone specMilestone;
