@@ -49,6 +49,9 @@ public class ValidatorIndexProvider {
   private volatile Map<BLSPublicKey, Integer> xmssValidatorIndicesByPublicKey = Map.of();
 
   private final AtomicBoolean requestInProgress = new AtomicBoolean(false);
+  private final AtomicBoolean lookupRequested = new AtomicBoolean(false);
+  // Empty until a lookup has succeeded
+  private volatile Set<BLSPublicKey> lastLookedUpPublicKeys = Set.of();
   private final SafeFuture<Void> firstSuccessfulRequest = new SafeFuture<>();
 
   public ValidatorIndexProvider(
@@ -64,17 +67,26 @@ public class ValidatorIndexProvider {
 
   /**
    * Looks up the indices of all owned validators, including the known ones, so an index the beacon
-   * node got wrong is corrected by a later lookup, and the duties loaded with it are reloaded.
+   * node got wrong is corrected by a later lookup, and the duties loaded with it are reloaded. They
+   * are also reloaded when validators added since the last lookup are found, as they were loaded
+   * without them.
+   *
+   * <p>If a lookup is in progress, there is another after it, provided validators were added since
+   * it started.
    */
   public void lookupValidators() {
-    final Set<BLSPublicKey> publicKeys = ownedValidators.getPublicKeys();
-    if (publicKeys.isEmpty()) {
+    if (ownedValidators.hasNoValidators()) {
       return;
     }
 
+    lookupRequested.set(true);
     if (!requestInProgress.compareAndSet(false, true)) {
       return;
     }
+    // Reset before reading the keys, so a request from here on isn't lost: either its validators
+    // are among the keys, or there is another lookup after this one
+    lookupRequested.set(false);
+    final Set<BLSPublicKey> publicKeys = Set.copyOf(ownedValidators.getPublicKeys());
     LOG.trace("Looking up {} validators", publicKeys.size());
     validatorApiChannel
         .getValidatorIndices(publicKeys)
@@ -86,7 +98,7 @@ public class ValidatorIndexProvider {
                             addPqValidators(knownValidators)
                                 .thenAccept(
                                     allKnownValidators -> {
-                                      updateValidatorIndices(allKnownValidators);
+                                      updateValidatorIndices(allKnownValidators, publicKeys);
                                       firstSuccessfulRequest.complete(null);
                                     }))
                     .orElseGet(
@@ -97,6 +109,12 @@ public class ValidatorIndexProvider {
         .orTimeout(30, TimeUnit.SECONDS)
         .whenComplete((result, error) -> requestInProgress.set(false))
         .finish(
+            () -> {
+              if (lookupRequested.get()
+                  && !publicKeys.containsAll(ownedValidators.getPublicKeys())) {
+                lookupValidators();
+              }
+            },
             error -> {
               LOG.warn("Failed to load validator indices. Retrying.", error);
               asyncRunner.runAfterDelay(this::lookupValidators, RETRY_DELAY).finishError(LOG);
@@ -144,7 +162,9 @@ public class ValidatorIndexProvider {
             });
   }
 
-  private void updateValidatorIndices(final Map<BLSPublicKey, Integer> knownValidators) {
+  private void updateValidatorIndices(
+      final Map<BLSPublicKey, Integer> knownValidators,
+      final Set<BLSPublicKey> lookedUpPublicKeys) {
     final Map<BLSPublicKey, Integer> newIndices = new HashMap<>();
     final AtomicBoolean correctedIndex = new AtomicBoolean(false);
     knownValidators.forEach(
@@ -161,9 +181,13 @@ public class ValidatorIndexProvider {
                 index);
           }
         });
-    if (correctedIndex.get()) {
-      // The duties already loaded were requested with the wrong index, so reload them all, as for
-      // added validators
+    final Set<BLSPublicKey> previouslyLookedUp = lastLookedUpPublicKeys;
+    lastLookedUpPublicKeys = lookedUpPublicKeys;
+    final boolean foundAddedValidators =
+        !previouslyLookedUp.isEmpty() && !previouslyLookedUp.containsAll(newIndices.keySet());
+    if (correctedIndex.get() || foundAddedValidators) {
+      // The duties already loaded were requested with the wrong index, or without the validators
+      // added since, so reload them all
       validatorTimingChannel.onValidatorsAdded();
     }
     if (!newIndices.isEmpty()) {

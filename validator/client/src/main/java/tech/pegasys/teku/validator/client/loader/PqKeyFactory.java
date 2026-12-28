@@ -20,6 +20,7 @@ import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -73,6 +74,9 @@ public class PqKeyFactory {
   private final PqKeyRanges ranges;
   private final Optional<PublishedXmssCaches> publishedCaches;
   private final AtomicBoolean alreadyWarnedOnMissingAccount = new AtomicBoolean();
+  private final AtomicInteger locallyCachedKeyCount = new AtomicInteger();
+  private final AtomicInteger publishedKeyCount = new AtomicInteger();
+  private final AtomicInteger builtKeyCount = new AtomicInteger();
 
   public PqKeyFactory(
       final Spec spec,
@@ -143,6 +147,19 @@ public class PqKeyFactory {
     return ranges;
   }
 
+  /**
+   * Logs where the leanXMSS keys loaded so far came from. A built key takes far longer than a
+   * cached one, so this shows whether the caches are used.
+   */
+  public void logXmssKeySources() {
+    LOG.info(
+        "leanXMSS keys loaded so far: {} from the local cache, {} from the published caches, {}"
+            + " built from their seeds",
+        locallyCachedKeyCount,
+        publishedKeyCount,
+        builtKeyCount);
+  }
+
   public PqValidatorKeys create(final BLSPublicKey blsPublicKey, final PqValidatorSeeds seeds) {
     return create(blsPublicKey, seeds, Optional.empty());
   }
@@ -176,12 +193,15 @@ public class PqKeyFactory {
             blsPublicKey.toBytesCompressed().toUnprefixedHexString() + XMSS_CACHE_SUFFIX);
     final Optional<XmssSigningKey> cached = readCachedKey(cachePath, xmssSeed);
     if (cached.isPresent()) {
+      locallyCachedKeyCount.incrementAndGet();
       return cached.get();
     }
+    final Optional<XmssSigningKey> published =
+        publishedCaches.flatMap(
+            caches -> loadPublishedKey(caches, blsPublicKey, xmssSeed, publishedKey));
     final XmssSigningKey key =
-        publishedCaches
-            .flatMap(caches -> loadPublishedKey(caches, blsPublicKey, xmssSeed, publishedKey))
-            .orElseGet(() -> PqDerivedKeys.buildXmssKey(xmssSeed, ranges));
+        published.orElseGet(() -> PqDerivedKeys.buildXmssKey(xmssSeed, ranges));
+    (published.isPresent() ? publishedKeyCount : builtKeyCount).incrementAndGet();
     try {
       cacheAccessor.syncedWrite(
           cachePath, Bytes.concatenate(key.getPublicKey().toBytes(), key.cacheToBytes()));

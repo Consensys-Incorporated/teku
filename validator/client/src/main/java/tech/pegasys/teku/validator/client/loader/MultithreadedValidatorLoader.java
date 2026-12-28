@@ -52,13 +52,19 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
  */
 public class MultithreadedValidatorLoader {
 
+  /**
+   * @param addEachOnceLoaded whether to add each validator to {@code ownedValidators} as soon as it
+   *     has loaded, rather than all of them once every one has. If one then fails to load, those
+   *     loaded before it have already been added.
+   */
   public static void loadValidators(
       final OwnedValidators ownedValidators,
       final Map<BLSPublicKey, ValidatorProvider> providers,
       final GraffitiProvider defaultGraffitiProvider,
       final Function<BLSPublicKey, Optional<Bytes32>> updatableGraffitiProvider,
       final Optional<DataDirLayout> maybeDataDirLayout,
-      final Optional<PqKeyFactory> pqKeyFactory) {
+      final Optional<PqKeyFactory> pqKeyFactory,
+      final boolean addEachOnceLoaded) {
     final int totalValidatorCount = providers.size();
     STATUS_LOG.loadingValidators(totalValidatorCount);
 
@@ -114,6 +120,9 @@ public class MultithreadedValidatorLoader {
                                     graffitiProvider,
                                     provider.isReadOnly(),
                                     pqKeys);
+                            if (addEachOnceLoaded) {
+                              ownedValidators.addValidator(validator);
+                            }
                             int loadedValidatorCount = numberOfLoadedKeys.incrementAndGet();
                             if (loadedValidatorCount % 10 == 0) {
                               STATUS_LOG.atLoadedValidatorNumber(
@@ -129,9 +138,12 @@ public class MultithreadedValidatorLoader {
         addedValidators.add(validator);
       }
 
-      // Only start adding validators once we've successfully loaded all keys
-      addedValidators.forEach(ownedValidators::addValidator);
+      if (!addEachOnceLoaded) {
+        // Only start adding validators once we've successfully loaded all keys
+        addedValidators.forEach(ownedValidators::addValidator);
+      }
 
+      pqKeyFactory.ifPresent(PqKeyFactory::logXmssKeySources);
       STATUS_LOG.validatorsInitialised(
           addedValidators.stream()
               .map(validator -> validator.getPublicKey().toAbbreviatedString())

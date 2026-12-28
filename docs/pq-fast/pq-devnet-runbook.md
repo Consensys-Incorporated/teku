@@ -132,6 +132,10 @@ Building 2^20-leaf keys on a first start takes hours for a node of 1,000 validat
 - a record only loads for the keystore's seed and `pubkey` over `--xmss-leaves`, so the file needn't be trusted. When a record can't be read or isn't the key's, Teku builds the key instead and warns once (the rest at debug);
 - a key loaded from the file is saved to `pq-keys/<BLS key>.xmss-cache` as a built one is, so later starts don't fetch it again. Keys without an ERC-8519 keystore account are always built.
 
+The log line `leanXMSS keys loaded so far: … from the local cache, … from the published caches, … built from their seeds` shows whether the caches were used. It is logged once all keys have loaded, and when duties start before that.
+
+On a PQ network, duties wait up to a minute for all keys, then start with the validators loaded so far. The others start within an epoch of loading. The key manager API and a configuration reload (SIGHUP) wait for every key. So do duties when doppelganger detection is on. A key that fails to load still stops Teku, even after duties have started.
+
 ethereum-package's `pq-orb` launchers pass Teku `--xmss-leaves`, `--vrf-slots` and, when `xmss_cache_url` is set, `--xmss-cache-url` on a PQ network, both to validators in the beacon node and to a separate validator client. They have done so since ethpandaops/ethereum-package#1571, merged on 2026-12-17; before it they passed none of these. The image must include #12006 (`ethpandaops/teku:orb-devnet-0` does since 2026-12-17 03:53 UTC). An older Teku doesn't know `--xmss-cache-url` and exits.
 
 FOCIL (EIP-7805) is declined for Hegotá, and Teku no longer has it: Heze has no configuration or preset of its own. Teku ignores FOCIL's keys (`INCLUSION_LIST_DUE_BPS`, `MAX_REQUEST_INCLUSION_LIST`, `MIN_SLOTS_FOR_INCLUSION_LISTS_REQUESTS`, `MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST`, `INCLUSION_LIST_COMMITTEE_SIZE`, `EIP7805_FORK_*`) in a config that has them, and needs none, as eth-beacon-genesis writes none.

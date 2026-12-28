@@ -80,8 +80,21 @@ public class ValidatorLoader {
     this.pqKeyFactory = pqKeyFactory;
   }
 
+  /** Loads the validators not owned yet, which are all added once every one of them has loaded. */
+  public void loadValidators() {
+    loadValidators(false);
+  }
+
+  /**
+   * As {@link #loadValidators()}, but each validator is added as soon as it has loaded, so its
+   * duties needn't wait for the others. If one fails to load, those loaded before it stay added.
+   */
+  public void loadValidatorsIncrementally() {
+    loadValidators(true);
+  }
+
   // synchronized to ensure that only one load is active at a time
-  public synchronized void loadValidators() {
+  private synchronized void loadValidators(final boolean addEachOnceLoaded) {
     final Map<BLSPublicKey, ValidatorProvider> validatorProviders = new HashMap<>();
     validatorSources.forEach(source -> addValidatorsFromSource(validatorProviders, source));
     MultithreadedValidatorLoader.loadValidators(
@@ -90,8 +103,13 @@ public class ValidatorLoader {
         defaultGraffitiProvider,
         updatableGraffitiProvider,
         maybeDataDirLayout,
-        pqKeyFactory);
+        pqKeyFactory,
+        addEachOnceLoaded);
     slashingProtectionLogger.protectionSummary(ownedValidators.getValidators());
+  }
+
+  public void logXmssKeySources() {
+    pqKeyFactory.ifPresent(PqKeyFactory::logXmssKeySources);
   }
 
   public DeleteKeyResult deleteLocalMutableValidator(final BLSPublicKey publicKey) {

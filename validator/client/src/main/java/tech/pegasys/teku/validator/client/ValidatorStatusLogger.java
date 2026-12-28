@@ -52,6 +52,16 @@ public class ValidatorStatusLogger implements ValidatorTimingChannel {
       return;
     }
 
+    // as on the first run, a summary if there are many new validators
+    final boolean summariseNewValidators =
+        newValidatorStatuses.keySet().stream()
+                .filter(key -> !oldValidatorStatuses.containsKey(key))
+                .count()
+            >= VALIDATOR_KEYS_PRINT_LIMIT;
+    if (summariseNewValidators) {
+      printValidatorStatusSummary(newValidatorStatuses);
+    }
+
     // updates
     for (final Map.Entry<BLSPublicKey, ValidatorStatus> entry : newValidatorStatuses.entrySet()) {
       final BLSPublicKey key = entry.getKey();
@@ -60,7 +70,9 @@ public class ValidatorStatusLogger implements ValidatorTimingChannel {
 
       // report the status of a new validator
       if (oldStatus == null) {
-        STATUS_LOG.validatorStatus(key.toAbbreviatedString(), newStatus.name());
+        if (!summariseNewValidators) {
+          STATUS_LOG.validatorStatus(key.toAbbreviatedString(), newStatus.name());
+        }
         continue;
       }
       if (oldStatus.equals(newStatus)) {

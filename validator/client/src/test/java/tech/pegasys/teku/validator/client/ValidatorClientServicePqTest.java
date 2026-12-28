@@ -13,21 +13,35 @@
 
 package tech.pegasys.teku.validator.client;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 
 import java.net.URI;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.ValidatorConfig;
+import tech.pegasys.teku.validator.client.loader.OwnedValidators;
+import tech.pegasys.teku.validator.client.loader.ValidatorLoader;
 
 class ValidatorClientServicePqTest {
 
   private final DataStructureUtil dataStructureUtil =
       new DataStructureUtil(TestSpecFactory.createMinimalPq());
+  private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInSeconds(0);
+  private final StubAsyncRunner asyncRunner = new StubAsyncRunner(timeProvider);
+  private final ValidatorLoader validatorLoader = mock(ValidatorLoader.class);
 
   @Test
   void refusesAnExternalSignerOnAPqNetwork() throws Exception {
@@ -78,6 +92,70 @@ class ValidatorClientServicePqTest {
                 ValidatorClientService.checkInProcessBeaconNodeOnPq(
                     TestSpecFactory.createMinimalPq(), ValidatorConfig.builder().build()))
         .doesNotThrowAnyException();
+  }
+
+  @Test
+  void startsBeforeAllValidatorsLoadedOnlyOnAPqNetworkWithoutDoppelgangerDetection() {
+    final ValidatorConfig config = ValidatorConfig.builder().build();
+    final ValidatorConfig detectingDoppelgangers =
+        ValidatorConfig.builder().doppelgangerDetectionEnabled(true).build();
+
+    assertThat(
+            ValidatorClientService.canStartBeforeAllValidatorsLoaded(
+                TestSpecFactory.createMinimalPq(), config))
+        .isTrue();
+    assertThat(
+            ValidatorClientService.canStartBeforeAllValidatorsLoaded(
+                TestSpecFactory.createMinimalPq(), detectingDoppelgangers))
+        .isFalse();
+    assertThat(
+            ValidatorClientService.canStartBeforeAllValidatorsLoaded(
+                TestSpecFactory.createMinimalHeze(), config))
+        .isFalse();
+  }
+
+  @Test
+  void startsAsSoonAsAllValidatorsHaveLoaded() {
+    final SafeFuture<Void> allValidatorsLoaded = new SafeFuture<>();
+    final SafeFuture<Void> canStart =
+        ValidatorClientService.waitForValidators(allValidatorsLoaded, validatorLoader, asyncRunner);
+    assertThat(canStart).isNotDone();
+
+    allValidatorsLoaded.complete(null);
+
+    assertThat(canStart).isCompleted();
+    timeProvider.advanceTimeBy(ValidatorClientService.MAX_WAIT_FOR_ALL_VALIDATORS);
+    asyncRunner.executeDueActions();
+    verifyNoInteractions(validatorLoader);
+  }
+
+  @Test
+  void startsWithTheValidatorsLoadedOnceItHasWaitedForLongEnough() {
+    when(validatorLoader.getOwnedValidators()).thenReturn(new OwnedValidators());
+    final SafeFuture<Void> canStart =
+        ValidatorClientService.waitForValidators(new SafeFuture<>(), validatorLoader, asyncRunner);
+
+    timeProvider.advanceTimeBy(ValidatorClientService.MAX_WAIT_FOR_ALL_VALIDATORS.minusSeconds(1));
+    asyncRunner.executeDueActions();
+    assertThat(canStart).isNotDone();
+
+    timeProvider.advanceTimeBySeconds(1);
+    asyncRunner.executeDueActions();
+    assertThat(canStart).isCompleted();
+    verify(validatorLoader).logXmssKeySources();
+  }
+
+  @Test
+  void doesNotStartWhenAValidatorFailsToLoadWhileWaiting() {
+    final SafeFuture<Void> allValidatorsLoaded = new SafeFuture<>();
+    final SafeFuture<Void> canStart =
+        ValidatorClientService.waitForValidators(allValidatorsLoaded, validatorLoader, asyncRunner);
+
+    allValidatorsLoaded.completeExceptionally(new InvalidConfigurationException("Wrong password"));
+
+    assertThatSafeFuture(canStart)
+        .isCompletedExceptionallyWith(InvalidConfigurationException.class)
+        .hasMessage("Wrong password");
   }
 
   @Test

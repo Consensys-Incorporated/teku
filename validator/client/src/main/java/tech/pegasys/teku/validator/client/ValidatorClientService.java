@@ -100,6 +100,8 @@ public class ValidatorClientService extends Service {
   private static final Duration DOPPELGANGER_DETECTOR_CHECK_DELAY = Duration.ofSeconds(12);
   private static final int DOPPELGANGER_DETECTOR_MAX_EPOCHS = 2;
   private static final int MIN_SIZE_TO_SCHEDULE_ATTESTATION_DUTIES_IN_BATCHES = 1000;
+  // How long duties wait for every validator to load, where they may start without some of them
+  @VisibleForTesting static final Duration MAX_WAIT_FOR_ALL_VALIDATORS = Duration.ofMinutes(1);
   private final EventChannels eventChannels;
   private final ValidatorLoader validatorLoader;
   private final BeaconNodeApi beaconNodeApi;
@@ -108,7 +110,7 @@ public class ValidatorClientService extends Service {
   private final TimeProvider timeProvider;
   private final List<ValidatorTimingChannel> validatorTimingChannels = new ArrayList<>();
   private final ValidatorStatusProvider validatorStatusProvider;
-  private ValidatorIndexProvider validatorIndexProvider;
+  private final ValidatorIndexProvider validatorIndexProvider;
   private Optional<DoppelgangerDetector> maybeDoppelgangerDetector = Optional.empty();
   private final SlashingRiskAction doppelgangerDetectionAction;
 
@@ -119,6 +121,7 @@ public class ValidatorClientService extends Service {
 
   private final Optional<ProposerConfigManager> proposerConfigManager;
   private final SafeFuture<Void> initializationComplete = new SafeFuture<>();
+  private final SafeFuture<Void> allValidatorsLoaded = new SafeFuture<>();
 
   private final MetricsSystem metricsSystem;
 
@@ -128,6 +131,7 @@ public class ValidatorClientService extends Service {
       final BeaconNodeApi beaconNodeApi,
       final ForkProvider forkProvider,
       final ValidatorStatusProvider validatorStatusProvider,
+      final ValidatorIndexProvider validatorIndexProvider,
       final Optional<ProposerConfigManager> proposerConfigManager,
       final Optional<BeaconProposerPreparer> beaconProposerPreparer,
       final Optional<ValidatorRegistrator> validatorRegistrator,
@@ -141,6 +145,7 @@ public class ValidatorClientService extends Service {
     this.beaconNodeApi = beaconNodeApi;
     this.forkProvider = forkProvider;
     this.validatorStatusProvider = validatorStatusProvider;
+    this.validatorIndexProvider = validatorIndexProvider;
     this.proposerConfigManager = proposerConfigManager;
     this.beaconProposerPreparer = beaconProposerPreparer;
     this.validatorRegistrator = validatorRegistrator;
@@ -253,6 +258,11 @@ public class ValidatorClientService extends Service {
             beaconNodeApi,
             forkProvider,
             validatorStatusProvider,
+            new ValidatorIndexProvider(
+                validatorLoader.getOwnedValidators(),
+                validatorApiChannel,
+                asyncRunner,
+                eventChannels.getPublisher(ValidatorTimingChannel.class)),
             proposerConfigManager,
             beaconProposerPreparer,
             maybeValidatorRegistrator,
@@ -262,52 +272,70 @@ public class ValidatorClientService extends Service {
             maybeValidatorSlashedAction,
             services.getTimeProvider());
 
+    final boolean canStartBeforeAllValidatorsLoaded =
+        canStartBeforeAllValidatorsLoaded(config.getSpec(), validatorConfig);
+    final SafeFuture<Void> allValidatorsLoaded = validatorClientService.allValidatorsLoaded;
     asyncRunner
         .runAsync(
-            () -> validatorClientService.initializeValidators(validatorApiChannel, asyncRunner))
-        .thenCompose(
-            __ -> {
-              checkNoKeysLoaded(validatorConfig, validatorLoader);
-
-              if (validatorConfig.isDoppelgangerDetectionEnabled()) {
-                validatorClientService.initializeDoppelgangerDetector(
-                    asyncRunner,
-                    validatorApiChannel,
-                    validatorClientService.spec,
-                    services.getTimeProvider(),
-                    genesisDataProvider);
-              }
-              return SafeFuture.COMPLETE;
-            })
-        .thenCompose(
-            __ -> {
-              if (validatorApiConfig.isRestApiEnabled()) {
-                validatorClientService.initializeValidatorRestApi(
-                    validatorApiConfig,
-                    validatorApiChannel,
-                    genesisDataProvider,
-                    proposerConfigManager,
-                    new OwnedKeyManager(
-                        validatorLoader, eventChannels.getPublisher(ValidatorTimingChannel.class)),
-                    services.getDataDirLayout(),
-                    services.getTimeProvider(),
-                    validatorClientService.maybeDoppelgangerDetector,
-                    graffitiManager.orElseThrow());
+            () -> {
+              if (canStartBeforeAllValidatorsLoaded) {
+                validatorLoader.loadValidatorsIncrementally();
               } else {
-                LOG.info("validator-api-enabled is false, not starting rest api.");
+                validatorLoader.loadValidators();
               }
-              return SafeFuture.COMPLETE;
+              checkNoKeysLoaded(validatorConfig, validatorLoader);
             })
-        .thenCompose(
-            __ -> {
-              asyncRunner
-                  .runAsync(
-                      () ->
-                          validatorClientService.scheduleValidatorsDuties(
-                              config, validatorApiChannel, asyncRunner))
-                  .propagateTo(validatorClientService.initializationComplete);
-              return SafeFuture.COMPLETE;
-            })
+        .propagateTo(allValidatorsLoaded);
+
+    final SafeFuture<Void> startup =
+        (canStartBeforeAllValidatorsLoaded
+                ? waitForValidators(allValidatorsLoaded, validatorLoader, asyncRunner)
+                : allValidatorsLoaded)
+            .thenCompose(
+                __ -> {
+                  if (validatorConfig.isDoppelgangerDetectionEnabled()) {
+                    validatorClientService.initializeDoppelgangerDetector(
+                        asyncRunner,
+                        validatorApiChannel,
+                        validatorClientService.spec,
+                        services.getTimeProvider(),
+                        genesisDataProvider);
+                  }
+                  return SafeFuture.COMPLETE;
+                })
+            .thenCompose(
+                __ -> {
+                  if (validatorApiConfig.isRestApiEnabled()) {
+                    validatorClientService.initializeValidatorRestApi(
+                        validatorApiConfig,
+                        validatorApiChannel,
+                        genesisDataProvider,
+                        proposerConfigManager,
+                        new OwnedKeyManager(
+                            validatorLoader,
+                            eventChannels.getPublisher(ValidatorTimingChannel.class)),
+                        services.getDataDirLayout(),
+                        services.getTimeProvider(),
+                        validatorClientService.maybeDoppelgangerDetector,
+                        graffitiManager.orElseThrow());
+                  } else {
+                    LOG.info("validator-api-enabled is false, not starting rest api.");
+                  }
+                  return SafeFuture.COMPLETE;
+                })
+            .thenCompose(
+                __ -> {
+                  asyncRunner
+                      .runAsync(
+                          () ->
+                              validatorClientService.scheduleValidatorsDuties(
+                                  config, validatorApiChannel, asyncRunner))
+                      .propagateTo(validatorClientService.initializationComplete);
+                  return SafeFuture.COMPLETE;
+                });
+
+    // Validators may still be loading once started, and one that fails to load is fatal then too
+    SafeFuture.allOfFailFast(startup, allValidatorsLoaded)
         .exceptionally(
             error -> {
               ExceptionUtil.getCause(error, InvalidConfigurationException.class)
@@ -330,6 +358,43 @@ public class ValidatorClientService extends Service {
         .always(() -> LOG.trace("Finished starting validator client service."));
 
     return validatorClientService;
+  }
+
+  /**
+   * Whether duties may start with some of the validators, while the others are loading. PQ keys can
+   * take hours to build when they aren't cached, and until then the validators that have loaded
+   * would miss their duties too. Doppelganger detection checks all validators at once, before any
+   * duties, so it needs them all.
+   */
+  @VisibleForTesting
+  static boolean canStartBeforeAllValidatorsLoaded(
+      final Spec spec, final ValidatorConfig validatorConfig) {
+    return spec.isMilestoneSupported(SpecMilestone.IZAR)
+        && !validatorConfig.isDoppelgangerDetectionEnabled();
+  }
+
+  /**
+   * Completes once all validators have loaded, or after {@link #MAX_WAIT_FOR_ALL_VALIDATORS} with
+   * those loaded by then. Fails if a validator fails to load before that.
+   */
+  @VisibleForTesting
+  static SafeFuture<Void> waitForValidators(
+      final SafeFuture<Void> allValidatorsLoaded,
+      final ValidatorLoader validatorLoader,
+      final AsyncRunner asyncRunner) {
+    final SafeFuture<Void> waitedForLongEnough =
+        asyncRunner.runAfterDelay(
+            () -> {
+              if (!allValidatorsLoaded.isDone()) {
+                LOG.info(
+                    "Starting duties with the {} validators loaded so far. The others start theirs"
+                        + " once they have loaded, within an epoch",
+                    validatorLoader.getOwnedValidators().getValidatorCount());
+                validatorLoader.logXmssKeySources();
+              }
+            },
+            MAX_WAIT_FOR_ALL_VALIDATORS);
+    return SafeFuture.anyOf(allValidatorsLoaded, waitedForLongEnough).toVoid();
   }
 
   private static void checkNoKeysLoaded(
@@ -502,18 +567,6 @@ public class ValidatorClientService extends Service {
           "A validator client on a network with PQ must run in the beacon node's process: "
               + "a remote beacon node cannot serve PQ block production or find PQ validators");
     }
-  }
-
-  private void initializeValidators(
-      final ValidatorApiChannel validatorApiChannel, final AsyncRunner asyncRunner) {
-    validatorLoader.loadValidators();
-    final OwnedValidators validators = validatorLoader.getOwnedValidators();
-    this.validatorIndexProvider =
-        new ValidatorIndexProvider(
-            validators,
-            validatorApiChannel,
-            asyncRunner,
-            eventChannels.getPublisher(ValidatorTimingChannel.class));
   }
 
   private void scheduleValidatorsDuties(
@@ -743,9 +796,11 @@ public class ValidatorClientService extends Service {
                     .orElse(SafeFuture.COMPLETE))
         .thenCompose(
             __ -> {
-              maybeValidatorRestApi.ifPresent(restApi -> restApi.start().finishError(LOG));
-              SystemSignalListener.registerReloadConfigListener(validatorLoader::loadValidators);
-              validatorIndexProvider.lookupValidators();
+              if (!allValidatorsLoaded.isDone()) {
+                validatorIndexProvider.lookupValidators();
+              }
+              // A validator failing to load stops the client, see create
+              allValidatorsLoaded.thenRun(this::onAllValidatorsLoaded).finishTrace(LOG);
               return maybeDoppelgangerDetector
                   .map(
                       doppelgangerDetector ->
@@ -774,6 +829,15 @@ public class ValidatorClientService extends Service {
               validatorStatusProvider.start().finishError(LOG);
               return beaconNodeApi.subscribeToEvents();
             });
+  }
+
+  private void onAllValidatorsLoaded() {
+    // Both can change the validators, so they wait until the initial load is done. A validator
+    // deleted before it had loaded would still be added.
+    maybeValidatorRestApi.ifPresent(restApi -> restApi.start().finishError(LOG));
+    SystemSignalListener.registerReloadConfigListener(validatorLoader::loadValidators);
+    // Also finds those loaded since the duties started, which reloads the duties
+    validatorIndexProvider.lookupValidators();
   }
 
   @Override

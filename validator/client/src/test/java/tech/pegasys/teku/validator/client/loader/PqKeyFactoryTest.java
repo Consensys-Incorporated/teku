@@ -307,6 +307,31 @@ class PqKeyFactoryTest {
   }
 
   @Test
+  void logsWhereTheXmssKeysCameFrom() throws Exception {
+    final PublishedKeyFile published = publishKeyAt(0);
+    final PqKeyFactory factory =
+        factory(
+            PUBLISHED_RANGES,
+            Optional.of(new PublishedXmssCaches(published.file().toUri(), PUBLISHED_RANGES)));
+    // From the published caches, then the local cache twice, then built as it has no account
+    for (int i = 0; i < 3; i++) {
+      factory.create(
+          blsPublicKey,
+          seeds,
+          Optional.of(new PqKeyFactory.PublishedKey(0, published.publicKey())));
+    }
+    factory.create(dataStructureUtil.randomPublicKey(), seeds);
+
+    try (LogCaptor logCaptor = LogCaptor.forClass(PqKeyFactory.class)) {
+      factory.logXmssKeySources();
+
+      logCaptor.assertInfoLog(
+          "leanXMSS keys loaded so far: 2 from the local cache, 1 from the published caches, 1"
+              + " built from their seeds");
+    }
+  }
+
+  @Test
   void doesNotWarnOfAKeyWithoutAnAccountWhenThereAreNoPublishedCaches() {
     try (LogCaptor logCaptor = LogCaptor.forClass(PqKeyFactory.class)) {
       factory(PUBLISHED_RANGES, Optional.empty()).create(blsPublicKey, seeds);

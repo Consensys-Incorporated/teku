@@ -14,6 +14,7 @@
 package tech.pegasys.teku.validator.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -186,6 +187,64 @@ class ValidatorIndexProviderTest {
     provider.lookupValidators();
     final IntCollection actual = provider.getValidatorIndices().getImmediately();
     assertThat(actual).containsExactlyInAnyOrderElementsOf(IntArrayList.of(1, 20, 300));
+    // They were only just registered, so the duties already loaded can't be missing them
+    verify(validatorTimingChannel, never()).onValidatorsAdded();
+  }
+
+  @Test
+  void shouldReloadDutiesOnceValidatorsAddedSinceTheLastLookupAreFound() {
+    final BLSPublicKey key2 = dataStructureUtil.randomPublicKey();
+    final OwnedValidators ownedValidators = ownedValidatorsWithKeys(key1);
+    final ValidatorIndexProvider provider =
+        new ValidatorIndexProvider(
+            ownedValidators, validatorApiChannel, asyncRunner, validatorTimingChannel);
+    when(validatorApiChannel.getValidatorIndices(Set.of(key1)))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1))));
+    provider.lookupValidators();
+    // Duties wait for the first lookup, so there are none to reload
+    verify(validatorTimingChannel, never()).onValidatorsAdded();
+
+    ownedValidators.addValidator(new Validator(key2, NO_OP_SIGNER, Optional::empty));
+    when(validatorApiChannel.getValidatorIndices(Set.of(key1, key2)))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1, key2, 20))));
+    // The reloaded duties must be requested with the added validator
+    doAnswer(
+            __ -> {
+              assertThat(provider.getValidatorIndices().getImmediately())
+                  .containsExactlyInAnyOrder(1, 20);
+              return null;
+            })
+        .when(validatorTimingChannel)
+        .onValidatorsAdded();
+    provider.lookupValidators();
+    verify(validatorTimingChannel).onValidatorsAdded();
+
+    provider.lookupValidators();
+    verify(validatorTimingChannel).onValidatorsAdded();
+  }
+
+  @Test
+  void shouldLookupAgainForValidatorsAddedDuringALookup() {
+    final BLSPublicKey key2 = dataStructureUtil.randomPublicKey();
+    final OwnedValidators ownedValidators = ownedValidatorsWithKeys(key1);
+    final SafeFuture<Optional<Map<BLSPublicKey, Integer>>> firstResult = new SafeFuture<>();
+    when(validatorApiChannel.getValidatorIndices(Set.of(key1))).thenReturn(firstResult);
+    when(validatorApiChannel.getValidatorIndices(Set.of(key1, key2)))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(key1, 1, key2, 20))));
+    final ValidatorIndexProvider provider =
+        new ValidatorIndexProvider(
+            ownedValidators, validatorApiChannel, asyncRunner, validatorTimingChannel);
+    provider.lookupValidators();
+
+    ownedValidators.addValidator(new Validator(key2, NO_OP_SIGNER, Optional::empty));
+    provider.lookupValidators();
+    verify(validatorApiChannel, never()).getValidatorIndices(Set.of(key1, key2));
+
+    firstResult.complete(Optional.of(Map.of(key1, 1)));
+
+    verify(validatorApiChannel).getValidatorIndices(Set.of(key1, key2));
+    assertThat(provider.getValidatorIndices().getImmediately()).containsExactlyInAnyOrder(1, 20);
+    verify(validatorTimingChannel).onValidatorsAdded();
   }
 
   @Test

@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -34,9 +35,13 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
@@ -54,6 +59,7 @@ import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
 import tech.pegasys.teku.data.SlashingProtectionImporter;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.async.Waiter;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
@@ -63,6 +69,7 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.signatures.DeletableSigner;
+import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.FileBackedGraffitiProvider;
@@ -74,6 +81,7 @@ import tech.pegasys.teku.validator.client.LocalValidatorImportResult;
 import tech.pegasys.teku.validator.client.Validator;
 import tech.pegasys.teku.validator.client.ValidatorClientService;
 import tech.pegasys.teku.validator.client.ValidatorImportResult;
+import tech.pegasys.teku.validator.client.loader.ValidatorSource.ValidatorProvider;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeleteKeyResult;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeletionStatus;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.ImportStatus;
@@ -122,6 +130,71 @@ class ValidatorLoaderTest {
   void initUpcheckMockResponse() throws IOException, InterruptedException {
     when(httpClient.send(any(), ArgumentMatchers.<HttpResponse.BodyHandler<Void>>any()))
         .thenReturn(upcheckResponse);
+  }
+
+  @Test
+  void loadValidatorsIncrementally_shouldAddEachValidatorOnceLoaded() throws Exception {
+    final CountDownLatch finishLoading = new CountDownLatch(1);
+    final ValidatorLoader validatorLoader =
+        createLoaderOfTwoValidators(
+            () -> {
+              finishLoading.await();
+              return mock(Signer.class);
+            });
+    final OwnedValidators validators = validatorLoader.getOwnedValidators();
+
+    final CompletableFuture<Void> loading =
+        CompletableFuture.runAsync(validatorLoader::loadValidatorsIncrementally);
+
+    Waiter.waitFor(() -> assertThat(validators.getPublicKeys()).containsExactly(PUBLIC_KEY1));
+    assertThat(loading).isNotDone();
+    finishLoading.countDown();
+    assertThat(loading).succeedsWithin(Duration.ofSeconds(30));
+    assertThat(validators.getPublicKeys()).containsExactlyInAnyOrder(PUBLIC_KEY1, PUBLIC_KEY2);
+  }
+
+  @Test
+  void loadValidatorsIncrementally_shouldFailWhenAValidatorFailsToLoad() {
+    final ValidatorLoader validatorLoader =
+        createLoaderOfTwoValidators(
+            () -> {
+              throw new InvalidConfigurationException("Wrong password");
+            });
+
+    assertThatThrownBy(validatorLoader::loadValidatorsIncrementally)
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessage("Wrong password");
+  }
+
+  @Test
+  void loadValidators_shouldNotAddAnyValidatorWhenOneFailsToLoad() {
+    final ValidatorLoader validatorLoader =
+        createLoaderOfTwoValidators(
+            () -> {
+              throw new InvalidConfigurationException("Wrong password");
+            });
+
+    assertThatThrownBy(validatorLoader::loadValidators)
+        .isInstanceOf(InvalidConfigurationException.class);
+    assertThat(validatorLoader.getOwnedValidators().hasNoValidators()).isTrue();
+  }
+
+  private ValidatorLoader createLoaderOfTwoValidators(final Callable<Signer> secondSigner) {
+    final ValidatorProvider provider1 = mock(ValidatorProvider.class);
+    when(provider1.getPublicKey()).thenReturn(PUBLIC_KEY1);
+    when(provider1.createSigner()).thenReturn(mock(Signer.class));
+    final ValidatorProvider provider2 = mock(ValidatorProvider.class);
+    when(provider2.getPublicKey()).thenReturn(PUBLIC_KEY2);
+    when(provider2.createSigner()).thenAnswer(__ -> secondSigner.call());
+    final ValidatorSource source = mock(ValidatorSource.class);
+    doReturn(List.of(provider1, provider2)).when(source).getAvailableValidators();
+    return ValidatorLoader.create(
+        List.of(source),
+        Optional.empty(),
+        Optional.empty(),
+        Optional::empty,
+        Optional.empty(),
+        slashingProtectionLogger);
   }
 
   @Test

@@ -161,7 +161,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - For later changes:
   - Give startup costs at the devnet's validator counts (about 1,000 a node), not per key.
   - A flag the devnet needs does nothing until ethereum-package's Teku launchers pass it, so check them when adding one.
-  - Validators do no duties until every key has loaded.
+  - Validators did no duties until every key had loaded. Since 2026-12-28 they start after at most a minute with the keys loaded so far (#12102, runbook).
 
 **Checkpoint sync (2026-12-21, O5)**
 

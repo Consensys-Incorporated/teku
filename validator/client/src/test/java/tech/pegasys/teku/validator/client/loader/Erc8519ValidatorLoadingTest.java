@@ -278,7 +278,8 @@ class Erc8519ValidatorLoadingTest {
         Optional::empty,
         publicKey -> Optional.empty(),
         Optional.empty(),
-        pqKeyFactory);
+        pqKeyFactory,
+        false);
     return ownedValidators.getValidator(provider.getPublicKey()).orElseThrow();
   }
 
