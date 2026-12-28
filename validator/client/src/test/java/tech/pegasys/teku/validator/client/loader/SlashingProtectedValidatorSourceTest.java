@@ -24,9 +24,11 @@ import java.net.URL;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
+import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.io.SyncDataAccessor;
 import tech.pegasys.teku.spec.Spec;
@@ -70,6 +72,26 @@ public class SlashingProtectedValidatorSourceTest {
     when(provider.isReadOnly()).thenReturn(true);
     doReturn(List.of(provider)).when(delegate).getAvailableValidators();
     assertThat(validatorSource.getAvailableValidators().get(0).isReadOnly()).isTrue();
+  }
+
+  @Test
+  void availableValidators_shouldKeepPqKeyDetails() {
+    final ValidatorSource.ValidatorProvider provider =
+        mock(ValidatorSource.ValidatorProvider.class);
+    final PqValidatorSeeds seeds =
+        new PqValidatorSeeds(dataStructureUtil.randomBytes32(), dataStructureUtil.randomBytes32());
+    final Bytes xmssPublicKey = dataStructureUtil.randomBytes(40);
+    when(provider.getPqSeeds()).thenReturn(Optional.of(seeds));
+    when(provider.getXmssPublicKey()).thenReturn(Optional.of(xmssPublicKey));
+    when(provider.getPqAccount()).thenReturn(Optional.of(7L));
+    doReturn(List.of(provider)).when(delegate).getAvailableValidators();
+
+    final ValidatorSource.ValidatorProvider result =
+        validatorSource.getAvailableValidators().getFirst();
+
+    assertThat(result.getPqSeeds()).contains(seeds);
+    assertThat(result.getXmssPublicKey()).contains(xmssPublicKey);
+    assertThat(result.getPqAccount()).contains(7L);
   }
 
   @Test

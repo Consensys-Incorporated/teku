@@ -110,5 +110,10 @@ public class SlashingProtectedValidatorSource implements ValidatorSource {
     public Optional<Bytes> getXmssPublicKey() {
       return delegate.getXmssPublicKey();
     }
+
+    @Override
+    public Optional<Long> getPqAccount() {
+      return delegate.getPqAccount();
+    }
   }
 }

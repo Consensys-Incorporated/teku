@@ -36,6 +36,7 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.MutableBytes;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.bls.BLSKeyPair;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
@@ -290,11 +291,28 @@ class PqKeyFactoryTest {
     final PublishedXmssCaches caches =
         spy(new PublishedXmssCaches(published.file().toUri(), PUBLISHED_RANGES));
 
-    final PqValidatorKeys keys =
-        factory(PUBLISHED_RANGES, Optional.of(caches)).create(blsPublicKey, seeds);
+    try (LogCaptor logCaptor = LogCaptor.forClass(PqKeyFactory.class)) {
+      final PqKeyFactory factory = factory(PUBLISHED_RANGES, Optional.of(caches));
+      final PqValidatorKeys keys = factory.create(blsPublicKey, seeds);
+      factory.create(dataStructureUtil.randomPublicKey(), seeds);
 
-    verify(caches, never()).load(anyLong(), any(), any());
-    assertThat(keys.xmssSigner().getPublicKey()).isEqualTo(published.publicKey());
+      verify(caches, never()).load(anyLong(), any(), any());
+      assertThat(keys.xmssSigner().getPublicKey()).isEqualTo(published.publicKey());
+      // Once, not for each of the node's keys
+      assertThat(logCaptor.getWarnLogs())
+          .singleElement()
+          .asString()
+          .contains(blsPublicKey.toString(), "has no keystore account");
+    }
+  }
+
+  @Test
+  void doesNotWarnOfAKeyWithoutAnAccountWhenThereAreNoPublishedCaches() {
+    try (LogCaptor logCaptor = LogCaptor.forClass(PqKeyFactory.class)) {
+      factory(PUBLISHED_RANGES, Optional.empty()).create(blsPublicKey, seeds);
+
+      assertThat(logCaptor.getWarnLogs()).isEmpty();
+    }
   }
 
   // Two bottom trees of leaves, so the keys are quick to build

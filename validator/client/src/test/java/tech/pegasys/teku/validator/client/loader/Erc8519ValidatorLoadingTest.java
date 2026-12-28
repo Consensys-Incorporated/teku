@@ -74,9 +74,19 @@ class Erc8519ValidatorLoadingTest {
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
   private final KeystoreLocker keystoreLocker = mock(KeystoreLocker.class);
   private final KeyStoreFilesLocator keyStoreFilesLocator = mock(KeyStoreFilesLocator.class);
-  private final LocalValidatorSource validatorSource =
-      new LocalValidatorSource(
-          spec, true, keystoreLocker, keyStoreFilesLocator, SYNC_RUNNER, true, Optional.empty());
+  // Wrapped as ValidatorSourceFactory wraps it, since the loader only sees what the wrapper
+  // forwards
+  private final ValidatorSource validatorSource =
+      new SlashingProtectedValidatorSource(
+          new LocalValidatorSource(
+              spec,
+              true,
+              keystoreLocker,
+              keyStoreFilesLocator,
+              SYNC_RUNNER,
+              true,
+              Optional.empty()),
+          mock(SlashingProtector.class));
   private final Bytes32 accountSeed = dataStructureUtil.randomBytes32();
   private final PqValidatorSeeds seeds = Erc8517.validatorSeeds(accountSeed);
 

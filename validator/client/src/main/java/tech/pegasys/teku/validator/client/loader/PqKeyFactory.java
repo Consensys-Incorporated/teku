@@ -19,6 +19,8 @@ import java.net.URI;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
@@ -70,6 +72,7 @@ public class PqKeyFactory {
   private final AsyncRunner asyncRunner;
   private final PqKeyRanges ranges;
   private final Optional<PublishedXmssCaches> publishedCaches;
+  private final AtomicBoolean alreadyWarnedOnMissingAccount = new AtomicBoolean();
 
   public PqKeyFactory(
       final Spec spec,
@@ -177,14 +180,7 @@ public class PqKeyFactory {
     }
     final XmssSigningKey key =
         publishedCaches
-            .flatMap(
-                caches ->
-                    publishedKey.flatMap(
-                        published ->
-                            caches.load(
-                                published.account(),
-                                XmssSecretKey.fromBytes(xmssSeed),
-                                published.publicKey())))
+            .flatMap(caches -> loadPublishedKey(caches, blsPublicKey, xmssSeed, publishedKey))
             .orElseGet(() -> PqDerivedKeys.buildXmssKey(xmssSeed, ranges));
     try {
       cacheAccessor.syncedWrite(
@@ -193,6 +189,28 @@ public class PqKeyFactory {
       LOG.warn("Unable to save the XMSS key cache {}: {}", cachePath, e.getMessage());
     }
     return key;
+  }
+
+  // Empty, so the key is built, if the published caches don't have it
+  private Optional<XmssSigningKey> loadPublishedKey(
+      final PublishedXmssCaches caches,
+      final BLSPublicKey blsPublicKey,
+      final Bytes32 xmssSeed,
+      final Optional<PublishedKey> publishedKey) {
+    if (publishedKey.isEmpty()) {
+      // The first is a warning, as a node's keys would otherwise each log the same
+      LOG.log(
+          alreadyWarnedOnMissingAccount.getAndSet(true) ? Level.DEBUG : Level.WARN,
+          "Validator {} has no keystore account to find its leanXMSS key by in {}. Its key is built"
+              + " instead, which is much slower; other such keys are logged at debug",
+          blsPublicKey,
+          caches.getSource());
+      return Optional.empty();
+    }
+    return caches.load(
+        publishedKey.get().account(),
+        XmssSecretKey.fromBytes(xmssSeed),
+        publishedKey.get().publicKey());
   }
 
   private VrfTree loadVrfTree(final BLSPublicKey blsPublicKey, final Bytes32 vrfSeed) {
