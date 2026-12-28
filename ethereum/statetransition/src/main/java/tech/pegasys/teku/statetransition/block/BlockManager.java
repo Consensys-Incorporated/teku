@@ -424,6 +424,13 @@ public class BlockManager extends Service
       final Optional<RemoteOrigin> origin,
       final boolean needsGossipValidationOnRetry,
       final boolean isBlockProposerAndSignatureVerified) {
+    if (recentChainData
+        .getCurrentSlot()
+        .map(slot -> FutureBlockPool.isBeyondFutureSlotTolerance(block.getSlot(), slot))
+        .orElse(false)) {
+      return SafeFuture.completedFuture(BlockImportResult.FAILED_BLOCK_IS_FROM_FUTURE);
+    }
+
     blockEventsListener.onNewBlock(block, origin);
     preImportBlockSubscribers.deliver(
         l -> l.onNewBlock(block, origin, isBlockProposerAndSignatureVerified));

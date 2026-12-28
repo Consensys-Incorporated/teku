@@ -53,6 +53,7 @@ import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
+import tech.pegasys.teku.statetransition.datacolumns.retriever.DataColumnReqResp.DasProposerKeyUnavailableException;
 
 public class SimpleSidecarRetriever
     implements DataColumnSidecarRetriever, DataColumnPeerManager.PeerListener {
@@ -340,12 +341,12 @@ public class SimpleSidecarRetriever
               reqRespCompleted(match.request, match.peer, sidecar);
               if (err == null) {
                 match.peer.countSidecarReceived();
-              } else if (ExceptionUtil.hasCause(err, CancellationException.class)) {
-                // the request was cancelled by us because the sidecar was no longer needed (for
-                // example it arrived via gossip), so the peer must not be penalised for it
+              } else if (ExceptionUtil.hasCause(err, CancellationException.class)
+                  || ExceptionUtil.hasCause(err, DasProposerKeyUnavailableException.class)) {
+                // Do not penalise peers for local cancellation or missing validation context.
                 match.peer.discardSidecarRequest();
                 LOG.trace(
-                    "SimpleSidecarRetriever.Request cancelled for {}",
+                    "SimpleSidecarRetriever.Request discarded for {}",
                     () -> match.request.columnId);
               } else {
                 LOG.debug(

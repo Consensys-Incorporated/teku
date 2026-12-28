@@ -259,6 +259,15 @@
     MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD: Uint64 = 16
     </spec>
 
+- name: MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
+  sources:
+    - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/presets/mainnet/heze.yaml
+      search: 'MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD:'
+  spec: |
+    <spec preset_var="MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD" fork="heze" hash="c1d59c27">
+    MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 1024
+    </spec>
+
 - name: MAX_BYTES_PER_TRANSACTION#bellatrix
   sources:
     - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/presets/mainnet/bellatrix.yaml
@@ -401,6 +410,15 @@
   spec: |
     <spec preset_var="MAX_VALIDATORS_PER_WITHDRAWALS_SWEEP" fork="capella" hash="adeefd90">
     MAX_VALIDATORS_PER_WITHDRAWALS_SWEEP: Uint64 = 16384
+    </spec>
+
+- name: MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
+  sources:
+    - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/presets/mainnet/heze.yaml
+      search: 'MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD:'
+  spec: |
+    <spec preset_var="MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD" fork="heze" hash="fbabd17c">
+    MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD: Uint64 = 1024
     </spec>
 
 - name: MAX_VOLUNTARY_EXITS#phase0

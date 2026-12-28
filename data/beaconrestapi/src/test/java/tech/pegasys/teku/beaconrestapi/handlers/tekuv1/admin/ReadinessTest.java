@@ -30,11 +30,13 @@ import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.verifyMe
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.beacon.sync.events.SyncState;
 import tech.pegasys.teku.beaconrestapi.AbstractMigratedBeaconHandlerTest;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.Eth2Peer;
 
 public class ReadinessTest extends AbstractMigratedBeaconHandlerTest {
@@ -140,7 +142,10 @@ public class ReadinessTest extends AbstractMigratedBeaconHandlerTest {
   public void shouldReturnUnavailableWhenThereAreNoPreparedProposers() throws Exception {
     request.setOptionalQueryParameter(REQUIRE_PREPARED_PROPOSERS, "true");
 
+    when(nodeDataProvider.areProposersPreparedByValidatorClients()).thenReturn(true);
     when(nodeDataProvider.getPreparedProposerInfo()).thenReturn(Map.of());
+    // pre-Gloas a committee subscription alone is not enough, fee recipients come from preparations
+    when(nodeDataProvider.getAttachedValidatorIndices()).thenReturn(Set.of(UInt64.ONE));
 
     handler.handleRequest(request);
 
@@ -149,15 +154,56 @@ public class ReadinessTest extends AbstractMigratedBeaconHandlerTest {
   }
 
   @Test
+  public void shouldReturnUnavailableWhenNoValidatorsAreAttachedFromGloas() throws Exception {
+    request.setOptionalQueryParameter(REQUIRE_PREPARED_PROPOSERS, "true");
+
+    when(nodeDataProvider.areProposersPreparedByValidatorClients()).thenReturn(false);
+    when(nodeDataProvider.getAttachedValidatorIndices()).thenReturn(Set.of());
+
+    handler.handleRequest(request);
+
+    assertThat(request.getResponseCode()).isEqualTo(SC_SERVICE_UNAVAILABLE);
+    assertThat(request.getResponseBody()).isNull();
+  }
+
+  @Test
+  public void shouldReturnOkWhenValidatorsAreAttachedWithoutPreparedProposersFromGloas()
+      throws Exception {
+    request.setOptionalQueryParameter(REQUIRE_PREPARED_PROPOSERS, "true");
+
+    when(nodeDataProvider.areProposersPreparedByValidatorClients()).thenReturn(false);
+    when(nodeDataProvider.getPreparedProposerInfo()).thenReturn(Map.of());
+    when(nodeDataProvider.getAttachedValidatorIndices()).thenReturn(Set.of(UInt64.ONE));
+
+    handler.handleRequest(request);
+
+    assertThat(request.getResponseCode()).isEqualTo(SC_OK);
+  }
+
+  @Test
   public void shouldReturnUnavailableWhenThereAreNoValidatorRegistrations() throws Exception {
     request.setOptionalQueryParameter(REQUIRE_VALIDATOR_REGISTRATIONS, "true");
 
+    when(nodeDataProvider.areProposersPreparedByValidatorClients()).thenReturn(true);
     when(nodeDataProvider.getValidatorRegistrationInfo()).thenReturn(Map.of());
 
     handler.handleRequest(request);
 
     assertThat(request.getResponseCode()).isEqualTo(SC_SERVICE_UNAVAILABLE);
     assertThat(request.getResponseBody()).isNull();
+  }
+
+  @Test
+  public void shouldReturnOkWithoutValidatorRegistrationsWhenTheyAreNoLongerSent()
+      throws Exception {
+    request.setOptionalQueryParameter(REQUIRE_VALIDATOR_REGISTRATIONS, "true");
+
+    when(nodeDataProvider.areProposersPreparedByValidatorClients()).thenReturn(false);
+    when(nodeDataProvider.getValidatorRegistrationInfo()).thenReturn(Map.of());
+
+    handler.handleRequest(request);
+
+    assertThat(request.getResponseCode()).isEqualTo(SC_OK);
   }
 
   @Test

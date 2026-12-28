@@ -111,7 +111,11 @@ public class Readiness extends RestApiEndpoint {
     if (!requirePreparedProposers) {
       return true;
     }
-    return !nodeDataProvider.getPreparedProposerInfo().isEmpty();
+    if (nodeDataProvider.areProposersPreparedByValidatorClients()) {
+      return !nodeDataProvider.getPreparedProposerInfo().isEmpty();
+    }
+    // from Gloas only upcoming proposers are prepared, so any validator known to be attached counts
+    return !nodeDataProvider.getAttachedValidatorIndices().isEmpty();
   }
 
   private boolean validatorRegistrationsAreAvailable(final RestApiRequest request) {
@@ -120,6 +124,7 @@ public class Readiness extends RestApiEndpoint {
     if (!requireValidatorRegistrations) {
       return true;
     }
-    return !nodeDataProvider.getValidatorRegistrationInfo().isEmpty();
+    return !nodeDataProvider.areProposersPreparedByValidatorClients()
+        || !nodeDataProvider.getValidatorRegistrationInfo().isEmpty();
   }
 }

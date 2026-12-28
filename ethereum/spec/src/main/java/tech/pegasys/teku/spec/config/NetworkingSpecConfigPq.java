@@ -13,7 +13,7 @@
 
 package tech.pegasys.teku.spec.config;
 
-public interface NetworkingSpecConfigPq extends NetworkingSpecConfigHeze {
+public interface NetworkingSpecConfigPq extends NetworkingSpecConfigGloas {
 
   // ATTESTATION_SUBNET_COUNT_IZAR
   int getAttestationSubnetCountIzar();

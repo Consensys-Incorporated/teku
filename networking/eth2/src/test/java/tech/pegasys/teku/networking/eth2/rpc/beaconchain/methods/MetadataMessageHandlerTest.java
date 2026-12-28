@@ -31,6 +31,7 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.MetadataMessage;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.versions.fulu.MetadataMessageFulu;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.metadata.versions.pq.MetadataMessagePq;
+import tech.pegasys.teku.storage.store.MemKeyValueStore;
 
 class MetadataMessageHandlerTest {
 
@@ -38,7 +39,8 @@ class MetadataMessageHandlerTest {
   private static final String PROTOCOL_ID_V4 = "/eth2/beacon_chain/req/metadata/4/ssz_snappy";
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
-  private final MetadataMessagesFactory metadataMessagesFactory = new MetadataMessagesFactory();
+  private final MetadataMessagesFactory metadataMessagesFactory =
+      new MetadataMessagesFactory(new MemKeyValueStore<>());
   private final Eth2Peer peer = mock(Eth2Peer.class);
 
   @SuppressWarnings("unchecked")

@@ -40,7 +40,7 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
 /**
  * Binary encoding of a {@link TreeDiff}.
  *
- * <p>Layout: {@code u8 version=2}, then the sections leaves, supernodes, patches, zeroed, copied
+ * <p>Layout: {@code u8 version=3}, then the sections leaves, supernodes, patches, zeroed, copied
  * and deltas, each starting with a varint count. Leaves and zeroed entries are sorted by gIndex and
  * store each gIndex as an unsigned delta from the previous one (the first from 0). Supernodes are
  * grouped by field index (the section count is the group count); each group stores its field index,
@@ -48,13 +48,15 @@ import tech.pegasys.teku.infrastructure.statediff.TreeDiff.ZeroedEntry;
  * grouped the same way; each entry stores the gIndex delta, the depth, the element size, the
  * element count, the number of written elements, each written element's index as the gap from the
  * previous one plus one (the first from -1), then the written elements' bytes back to back. Copied
- * entries store both gIndexes and leaf data is length-prefixed. Each delta entry stores its field
- * index, the length of its {@link UInt64DeltaCodec} bytes, then those bytes compressed as one zstd
- * frame, prefixed by the compressed length.
+ * entries keep their order; each stores its target gIndex as a signed delta from the previous
+ * target (the first from 0) and its source gIndex as a signed delta from its own target, so the
+ * entries of a shifted queue take a few bytes each. Leaf data is length-prefixed. Each delta entry
+ * stores its field index, the length of its {@link UInt64DeltaCodec} bytes, then those bytes
+ * compressed as one zstd frame, prefixed by the compressed length.
  */
 public final class TreeDiffCodec {
 
-  static final int VERSION = 2;
+  static final int VERSION = 3;
 
   /**
    * zstd stores at least 4 bytes for a block of at most 128 KiB, so a frame decompresses to at most
@@ -152,34 +154,6 @@ public final class TreeDiffCodec {
   }
 
   public static TreeDiff deserialize(final Bytes bytes) {
-    return parse(bytes, true);
-  }
-
-  /**
-   * The hashes of the supernode entries of a serialized diff, in entry order, as {@code
-   * deserialize(bytes).supernodes()} lists them. See {@link #supernodeEntries}.
-   */
-  public static List<Bytes32> supernodeHashes(final Bytes bytes) {
-    return supernodeEntries(bytes).stream().map(SupernodeEntry::hash).toList();
-  }
-
-  /**
-   * The supernode entries of a serialized diff, in entry order, as {@code
-   * deserialize(bytes).supernodes()} lists them. The diff is read as {@link #deserialize} reads it
-   * but without decompressing delta entries, so every input {@link #deserialize} rejects for its
-   * structure (version, counts, lengths, truncation, trailing bytes, a delta entry's raw length
-   * disagreeing with its zstd frame header) is rejected too; a corrupt compressed body inside a
-   * well-framed delta entry is detected by {@link #deserialize} only.
-   */
-  public static List<SupernodeEntry> supernodeEntries(final Bytes bytes) {
-    return parse(bytes, false).supernodes();
-  }
-
-  /**
-   * Reads a payload. Without {@code decompressDeltas} the delta entries are checked against their
-   * frame headers and skipped, and the result has none.
-   */
-  private static TreeDiff parse(final Bytes bytes, final boolean decompressDeltas) {
     final ByteBuffer in = openVersioned(bytes);
     final TreeDiff diff =
         new TreeDiff(
@@ -188,7 +162,7 @@ public final class TreeDiffCodec {
             readPatches(in),
             readZeroed(in),
             readCopied(in),
-            readDeltas(in, decompressDeltas));
+            readDeltas(in));
     if (in.hasRemaining()) {
       throw new IllegalArgumentException(in.remaining() + " trailing bytes after tree diff");
     }
@@ -203,7 +177,8 @@ public final class TreeDiffCodec {
     // The six section counts; per leaf its gIndex and length; per supernode its group's field
     // index and count (at most one group per entry), its gIndex and depth; per patch the same
     // plus its element size, count and written count and one per written index; per zeroed entry
-    // its gIndex; per copied entry two gIndexes; per delta entry its field index and two lengths
+    // its gIndex; per copied entry two gIndex deltas; per delta entry its field index and two
+    // lengths
     long varints =
         6
             + 2L * diff.leaves().size()
@@ -305,9 +280,11 @@ public final class TreeDiffCodec {
   private static int writeCopied(final Writer out, final List<CopiedEntry> entries) {
     final int start = out.position;
     out.writeUnsigned(entries.size());
+    long previousTarget = 0;
     for (final CopiedEntry entry : entries) {
-      out.writeUnsigned(entry.targetGIndex());
-      out.writeUnsigned(entry.sourceGIndex());
+      out.writeSigned(entry.targetGIndex() - previousTarget);
+      out.writeSigned(entry.sourceGIndex() - entry.targetGIndex());
+      previousTarget = entry.targetGIndex();
     }
     return out.position - start;
   }
@@ -333,8 +310,8 @@ public final class TreeDiffCodec {
 
   /**
    * The payload stored in {@code array} from {@code offset} on for {@code length} bytes, as a view
-   * that {@link #deserialize} and {@link #supernodeEntries} read in place: a payload read from a
-   * larger record is then not copied out of it. The array must not change while the view is in use.
+   * that {@link #deserialize} reads in place: a payload read from a larger record is then not
+   * copied out of it. The array must not change while the view is in use.
    */
   public static Bytes payloadView(final byte[] array, final int offset, final int length) {
     return new PayloadView(array, offset, length);
@@ -471,36 +448,36 @@ public final class TreeDiffCodec {
     return zeroed;
   }
 
+  /**
+   * Reads the copied section. Each delta is added to a gIndex that is not negative, so a sum that
+   * overflows is negative and is rejected as an invalid gIndex.
+   */
   private static List<CopiedEntry> readCopied(final ByteBuffer in) {
     final int count = readCount(in);
     final List<CopiedEntry> copied = new ArrayList<>(count);
+    long targetGIndex = 0;
     for (int i = 0; i < count; i++) {
-      final long targetGIndex = checkGIndex(VarInts.readUnsigned(in));
-      final long sourceGIndex = checkGIndex(VarInts.readUnsigned(in));
+      targetGIndex = checkGIndex(targetGIndex + VarInts.readSigned(in));
+      final long sourceGIndex = checkGIndex(targetGIndex + VarInts.readSigned(in));
       copied.add(new CopiedEntry(targetGIndex, sourceGIndex));
     }
     return copied;
   }
 
-  /**
-   * Reads the delta section, decompressing each entry straight from the payload, or with {@code
-   * decompress} false checking each entry's frame header only and returning none.
-   */
-  private static List<DeltaEntry> readDeltas(final ByteBuffer in, final boolean decompress) {
+  /** Reads the delta section, decompressing each entry straight from the payload. */
+  private static List<DeltaEntry> readDeltas(final ByteBuffer in) {
     final int count = readCount(in);
-    final List<DeltaEntry> deltas = new ArrayList<>(decompress ? count : 0);
+    final List<DeltaEntry> deltas = new ArrayList<>(count);
+    if (count == 0) {
+      return deltas;
+    }
     // Its scratch space takes ~150 KB, so one serves every entry
-    final ZstdJavaDecompressor decompressor =
-        decompress && count > 0 ? new ZstdJavaDecompressor() : null;
+    final ZstdJavaDecompressor decompressor = new ZstdJavaDecompressor();
     for (int i = 0; i < count; i++) {
       final int fieldIndex = readInt(in);
       final int rawLength = readInt(in);
       final int compressedLength = readInt(in);
       checkCompressedFrame(in, fieldIndex, rawLength, compressedLength);
-      if (decompressor == null) {
-        in.position(in.position() + compressedLength);
-        continue;
-      }
       final byte[] raw = new byte[rawLength];
       final int decompressedLength;
       try {
@@ -510,7 +487,7 @@ public final class TreeDiffCodec {
       } catch (final RuntimeException e) {
         // Malformed input surfaces as MalformedInputException or as a bounds failure
         throw new IllegalArgumentException(
-            "Corrupt compressed deltas of field " + fieldIndex + ": " + e.getMessage(), e);
+            "Corrupt zstd frame body for deltas of field " + fieldIndex + ": " + e.getMessage(), e);
       }
       if (decompressedLength != rawLength) {
         throw new IllegalArgumentException(
@@ -553,7 +530,7 @@ public final class TreeDiffCodec {
               in.array(), in.arrayOffset() + in.position(), compressedLength);
     } catch (final RuntimeException e) {
       throw new IllegalArgumentException(
-          "Corrupt compressed deltas of field " + fieldIndex + ": " + e.getMessage(), e);
+          "Corrupt zstd frame header for deltas of field " + fieldIndex + ": " + e.getMessage(), e);
     }
     if (declaredLength != rawLength) {
       throw new IllegalArgumentException(
@@ -686,6 +663,10 @@ public final class TreeDiffCodec {
 
     void writeUnsigned(final long value) {
       position = VarInts.writeUnsigned(buffer, position, value);
+    }
+
+    void writeSigned(final long value) {
+      position = VarInts.writeSigned(buffer, position, value);
     }
 
     void writeBytes(final Bytes data) {

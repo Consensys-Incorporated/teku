@@ -11,6 +11,14 @@
  * specific language governing permissions and limitations under the License.
  */
 
-package tech.pegasys.teku.spec.config;
+package tech.pegasys.teku.storage.server;
 
-public interface NetworkingSpecConfigHeze extends NetworkingSpecConfigGloas {}
+/**
+ * What {@link Database#pruneStateDiffs} has done so far, or did in all.
+ *
+ * @param nodes the stored nodes its scan saw
+ * @param deletedNodes the nodes deleted; the supernodes they alone referenced are deleted too and
+ *     not counted
+ * @param deletedIndexEntries the entries of the slot index deleted
+ */
+public record StateDiffPruneReport(long nodes, long deletedNodes, long deletedIndexEntries) {}

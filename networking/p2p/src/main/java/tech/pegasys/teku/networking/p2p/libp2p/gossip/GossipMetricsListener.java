@@ -34,6 +34,9 @@ import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 /**
  * Publishes gossipsub router internals as metrics.
  *
+ * <p>Router events that point at an unhealthy peer are counted by {@link
+ * GossipPeerHealthMetricsListener} instead, in the default category.
+ *
  * <p>The {@code topic} label is the topic shape, not the topic - see {@link GossipTopicShape}. No
  * metric carries a peer id. This is done to limit the cardinality of metrics. The {@code reason}
  * and {@code type} labels take a fixed set of values.
@@ -65,8 +68,6 @@ public class GossipMetricsListener implements GossipRouterEventListener {
   private final LabelledMetric<Counter> controlMessageIdsSent;
   private final LabelledMetric<Counter> meshPeerInclusionEvents;
   private final LabelledMetric<Counter> meshPeerChurnEvents;
-  private final Counter routerMisbehaviourEvents;
-  private final Counter slowPeerEvents;
 
   private final LabelledSuppliedMetric meshPeerCounts;
   private final Map<String, Set<PeerId>> meshPeersByTopic = new ConcurrentHashMap<>();
@@ -193,16 +194,6 @@ public class GossipMetricsListener implements GossipRouterEventListener {
             "gossipsub_mesh_peer_churn_events",
             "Number of times a peer was pruned from a topic mesh, by topic",
             "topic");
-    routerMisbehaviourEvents =
-        metricsSystem.createCounter(
-            TekuMetricCategory.LIBP2P_GOSSIP,
-            "gossipsub_router_misbehaviour_events_total",
-            "Number of gossip router misbehaviour penalties applied to peers");
-    slowPeerEvents =
-        metricsSystem.createCounter(
-            TekuMetricCategory.LIBP2P_GOSSIP,
-            "gossipsub_slow_peer_events_total",
-            "Number of times a peer's outbound queue stayed above the slow-peer threshold");
     meshPeerCounts =
         metricsSystem.createLabelledSuppliedGauge(
             TekuMetricCategory.LIBP2P_GOSSIP,
@@ -323,15 +314,13 @@ public class GossipMetricsListener implements GossipRouterEventListener {
     }
   }
 
+  /** Counted by {@link GossipPeerHealthMetricsListener}, which is on by default. */
   @Override
-  public void notifyRouterMisbehavior(final PeerId peerId, final int count) {
-    routerMisbehaviourEvents.inc();
-  }
+  public void notifyRouterMisbehavior(final PeerId peerId, final int count) {}
 
+  /** Counted by {@link GossipPeerHealthMetricsListener}, which is on by default. */
   @Override
-  public void notifySlowPeer(final PeerId peerId) {
-    slowPeerEvents.inc();
-  }
+  public void notifySlowPeer(final PeerId peerId) {}
 
   @Override
   public void notifyConnected(final PeerId peerId, final Multiaddr peerAddress) {}

@@ -80,6 +80,8 @@ public class DasCustodyBackfiller extends Service
   private volatile int currentSyncCustodyGroupCount;
   private volatile boolean requiresResyncDueToCustodyGroupCountChange;
   private volatile boolean isFirstRoundAfterStartup = true;
+  // head slot the heads batch was first prepared for, reused until the batch is verified
+  private volatile Optional<UInt64> headsBatchLatestSlot = Optional.empty();
 
   private volatile boolean cancelled = false;
   private volatile boolean inSync = false;
@@ -306,9 +308,16 @@ public class DasCustodyBackfiller extends Service
    * only for very few columns on the chain head, so we don't try to recheck the whole period. After
    * this first batch is concluded, we continue backfilling from earliestAvailableCustodySlot db
    * var.
+   *
+   * <p>If some columns can't be downloaded, the batch is retried for the same slots. The chain head
+   * moves on while the downloads time out, so a range recomputed from the current head would no
+   * longer cover the slots that failed.
    */
   private SafeFuture<Boolean> prepareAndExecuteHeadsBatch(final UInt64 minCustodyPeriodSlot) {
-    return getLatestChainHeadSlot()
+    if (headsBatchLatestSlot.isEmpty()) {
+      headsBatchLatestSlot = getLatestChainHeadSlot();
+    }
+    return headsBatchLatestSlot
         .map(
             latestSlot ->
                 prepareBatch(
@@ -317,8 +326,7 @@ public class DasCustodyBackfiller extends Service
                         latestSlot,
                         minCustodyPeriodSlot,
                         true)
-                    .thenCompose(this::executeBatch)
-                    .thenPeek(__ -> isFirstRoundAfterStartup = false))
+                    .thenCompose(this::executeBatch))
         .orElse(SafeFuture.completedFuture(false));
   }
 
@@ -378,6 +386,8 @@ public class DasCustodyBackfiller extends Service
       final UInt64 toSlot,
       final UInt64 minCustodyPeriodSlot,
       final boolean isHeadsCustodyCheckBatch) {
+    // checked before the blocks are read, so that the blocks we read are the finalized ones
+    final boolean blocksFinalized = combinedChainDataClient.isFinalized(toSlot);
     return combinedChainDataClient
         .getCustodyDataColumnIdentifiers(fromSlot, toSlot)
         .thenCombine(
@@ -391,6 +401,7 @@ public class DasCustodyBackfiller extends Service
                     custodyGroupCountManager.getCustodyGroupCount(),
                     Set.copyOf(dataColumnSlotAndIdentifiers),
                     slotAndBlockRootWithBlobsPresences,
+                    blocksFinalized,
                     isHeadsCustodyCheckBatch));
   }
 
@@ -400,22 +411,46 @@ public class DasCustodyBackfiller extends Service
     final Set<DataColumnSlotAndIdentifier> missingColumnsToRequest =
         batchData.calculateMissingColumnIndexes();
 
-    final List<SafeFuture<Void>> rpcFutures = new ArrayList<>();
-    for (DataColumnSlotAndIdentifier missingColumn : missingColumnsToRequest) {
-      rpcFutures.add(requestColumnSidecar(missingColumn));
+    if (missingColumnsToRequest.isEmpty()) {
+      return calculateAndUpdateEarliestAvailableCustodySlot(batchData);
     }
 
-    // We wait for the DB variable update AND all RPCs to finish.
-    return SafeFuture.allOf(rpcFutures.toArray(SafeFuture[]::new))
-        .thenCompose(__ -> calculateAndUpdateEarliestAvailableCustodySlot(batchData))
-        .thenPeek(
-            earliestAvailableCustodySlotUpdated -> {
-              LOG.debug("DasCustodyBackfiller: Batch completed: {}", batchData);
-              if (!earliestAvailableCustodySlotUpdated) {
-                LOG.debug(
-                    "DasCustodyBackfiller: No progress, waiting for blocks to be backfilled. Waiting next round.");
+    return SafeFuture.allOf(missingColumnsToRequest.stream().map(this::requestColumnSidecar))
+        .thenCompose(__ -> recheckBatch(batchData));
+  }
+
+  private SafeFuture<Boolean> recheckBatch(final BatchData batchData) {
+    if (cancelled) {
+      return SafeFuture.completedFuture(false);
+    }
+    return refreshBatch(batchData)
+        .thenCompose(
+            refreshedBatch -> {
+              if (!refreshedBatch.calculateMissingColumnIndexes().isEmpty()) {
+                LOG.warn(
+                    "Custody columns still missing for slots {} to {}. Retrying on the next poll.",
+                    refreshedBatch.fromSlot(),
+                    refreshedBatch.toSlot());
+                return SafeFuture.completedFuture(false);
               }
+              return calculateAndUpdateEarliestAvailableCustodySlot(refreshedBatch);
             });
+  }
+
+  private SafeFuture<BatchData> refreshBatch(final BatchData batchData) {
+    if (batchData.blocksFinalized()) {
+      // finalized blocks can't change, so only the custody needs to be read again
+      return combinedChainDataClient
+          .getCustodyDataColumnIdentifiers(batchData.fromSlot(), batchData.toSlot())
+          .thenApply(
+              dataColumnSlotAndIdentifiers ->
+                  batchData.withColumnsInCustody(Set.copyOf(dataColumnSlotAndIdentifiers)));
+    }
+    return prepareBatch(
+        batchData.fromSlot(),
+        batchData.toSlot(),
+        batchData.minCustodyPeriodSlot(),
+        batchData.isHeadsCustodyCheckBatch());
   }
 
   /**
@@ -425,6 +460,8 @@ public class DasCustodyBackfiller extends Service
   private SafeFuture<Boolean> calculateAndUpdateEarliestAvailableCustodySlot(
       final BatchData batchData) {
     if (batchData.isHeadsCustodyCheckBatch) {
+      isFirstRoundAfterStartup = false;
+      headsBatchLatestSlot = Optional.empty();
       return SafeFuture.completedFuture(true);
     }
 
@@ -581,6 +618,7 @@ public class DasCustodyBackfiller extends Service
       int custodyGroupCount,
       Set<DataColumnSlotAndIdentifier> columnsInCustody,
       List<SlotAndBlockRootWithBlobsPresence> blocksInfo,
+      boolean blocksFinalized,
       boolean isHeadsCustodyCheckBatch) {
 
     // suppress needed due to errorprone issue on record custom constructor
@@ -589,6 +627,19 @@ public class DasCustodyBackfiller extends Service
       checkArgument(
           fromSlot.isGreaterThanOrEqualTo(minCustodyPeriodSlot),
           "fromSlot older than minCustodyPeriodSlot");
+    }
+
+    BatchData withColumnsInCustody(final Set<DataColumnSlotAndIdentifier> columnsInCustody) {
+      return new BatchData(
+          fromSlot,
+          toSlot,
+          minCustodyPeriodSlot,
+          requiredColumnsInCustody,
+          custodyGroupCount,
+          columnsInCustody,
+          blocksInfo,
+          blocksFinalized,
+          isHeadsCustodyCheckBatch);
     }
 
     Optional<UInt64> oldestExistingBlockInBatch() {

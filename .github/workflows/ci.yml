@@ -513,10 +513,12 @@ jobs:
   # (verified: https://github.com/Consensys-Incorporated/teku/pull/11204).
   # Test result reports are published by test-reports.yml (workflow_run), so they also
   # work for PRs from forks, whose pull_request token cannot create check runs.
+  # The capture jobs run on master only: the action saves timings only on the default
+  # branch, and shard planning only reads master's cache, so a PR run would be wasted work.
   unitTestsCaptureTimings:
     runs-on: ubuntu-24.04
     needs: [changes, unitTestsSuite]
-    if: always() && needs.changes.outputs.code == 'true'
+    if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
       contents: read
       actions: read
@@ -569,7 +571,7 @@ jobs:
   integrationTestsCaptureTimings:
     runs-on: ubuntu-24.04
     needs: [changes, integrationTestsSuite]
-    if: always() && needs.changes.outputs.code == 'true'
+    if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
       contents: read
       actions: read
@@ -618,7 +620,7 @@ jobs:
   propertyTestsCaptureTimings:
     runs-on: ubuntu-24.04
     needs: [changes, propertyTestsSuite]
-    if: always() && needs.changes.outputs.code == 'true'
+    if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
       contents: read
       actions: read
@@ -668,7 +670,7 @@ jobs:
   acceptanceTestsCaptureTimings:
     runs-on: ubuntu-24.04
     needs: [changes, acceptanceTestsSuite]
-    if: always() && needs.changes.outputs.code == 'true'
+    if: always() && needs.changes.outputs.code == 'true' && github.ref == 'refs/heads/master'
     permissions:
       contents: read
       actions: read

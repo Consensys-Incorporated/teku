@@ -62,6 +62,11 @@ public class DataColumnSidecarUtilFulu implements DataColumnSidecarUtil {
     this.miscHelpersFulu = miscHelpersFulu;
   }
 
+  @Override
+  public boolean hasSignedBlockHeader() {
+    return true;
+  }
+
   /**
    * Perform slot timing gossip validation checks Gossip rule: [IGNORE] The sidecar is not from a
    * future slot (with a MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance) -- i.e. validate that

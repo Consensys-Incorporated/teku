@@ -340,6 +340,8 @@ public class SchemaTypes {
   public static final SchemaId<SszByteListSchema<SszByteList>> BLOCK_ACCESS_LIST_SCHEMA =
       create("BLOCK_ACCESS_LIST_SCHEMA");
 
+  // Heze
+
   private SchemaTypes() {
     // Prevent instantiation
   }

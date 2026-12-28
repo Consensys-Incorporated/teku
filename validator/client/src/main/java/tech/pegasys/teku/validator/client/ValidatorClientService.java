@@ -54,6 +54,7 @@ import tech.pegasys.teku.spec.signatures.LocalSlashingProtector;
 import tech.pegasys.teku.spec.signatures.LocalSlashingProtectorConcurrentAccess;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.spec.signatures.xmss.LocalXmssLeafCounters;
+import tech.pegasys.teku.validator.api.BuilderWarmupChannel;
 import tech.pegasys.teku.validator.api.GraffitiManager;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.api.ValidatorConfig;
@@ -681,7 +682,8 @@ public class ValidatorClientService extends Service {
               spec,
               validatorApiChannel,
               proposerConfigManager.orElseThrow(),
-              builderConfigProvider);
+              builderConfigProvider,
+              eventChannels.getPublisher(BuilderWarmupChannel.class));
       validatorTimingChannels.add(builderPreferencesPublisher);
     }
 

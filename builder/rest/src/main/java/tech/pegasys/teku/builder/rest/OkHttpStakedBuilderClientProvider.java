@@ -23,6 +23,7 @@ import okhttp3.OkHttpClient;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.collections.cache.LRUCache;
 import tech.pegasys.teku.infrastructure.http.ResponseSizeLimitInterceptor;
+import tech.pegasys.teku.infrastructure.version.VersionProvider;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.builder.versions.gloas.BuilderConfigSchema;
 
@@ -32,10 +33,13 @@ public class OkHttpStakedBuilderClientProvider implements StakedBuilderClientPro
   // from making us buffer an arbitrarily large (e.g. gzip-inflated) response
   static final int MAX_RESPONSE_SIZE_MEGABYTES = 1;
 
+  static final String USER_AGENT_HEADER_VALUE =
+      VersionProvider.CLIENT_IDENTITY + "/" + VersionProvider.IMPLEMENTATION_VERSION;
+
   private final Spec spec;
   private final AsyncRunner asyncRunner;
 
-  private final OkHttpClient okHttpClient = createOkHttpClient();
+  private final OkHttpClient okHttpClient;
   private final LRUCache<String, StakedBuilderClient> clients =
       // reuse MAX_BUILDER_ENTRIES for the clients cache capacity
       LRUCache.create((int) BuilderConfigSchema.MAX_BUILDER_ENTRIES);
@@ -43,13 +47,17 @@ public class OkHttpStakedBuilderClientProvider implements StakedBuilderClientPro
   /**
    * @param asyncRunner times out the bid requests, so what follows a timeout (bid validation and,
    *     for the last bid, block production) doesn't run on the JDK's shared timeout thread
+   * @param setUserAgentHeader sends {@code teku/v<version>} as the User-Agent of every builder
+   *     request
    */
-  public OkHttpStakedBuilderClientProvider(final Spec spec, final AsyncRunner asyncRunner) {
+  public OkHttpStakedBuilderClientProvider(
+      final Spec spec, final AsyncRunner asyncRunner, final boolean setUserAgentHeader) {
     this.spec = spec;
     this.asyncRunner = asyncRunner;
+    this.okHttpClient = createOkHttpClient(setUserAgentHeader);
   }
 
-  private static OkHttpClient createOkHttpClient() {
+  private static OkHttpClient createOkHttpClient(final boolean setUserAgentHeader) {
     final OkHttpClient.Builder builder =
         new OkHttpClient.Builder()
             // Default pool (5 connections, 5-min keep-alive) is too small and short-lived:
@@ -62,6 +70,16 @@ public class OkHttpStakedBuilderClientProvider implements StakedBuilderClientPro
             .callTimeout(BUILDER_CALL_TIMEOUT)
             .dispatcher(createDispatcher());
     ResponseSizeLimitInterceptor.addTo(builder, MAX_RESPONSE_SIZE_MEGABYTES, "Builder API");
+    if (setUserAgentHeader) {
+      builder.addInterceptor(
+          chain ->
+              chain.proceed(
+                  chain
+                      .request()
+                      .newBuilder()
+                      .header("User-Agent", USER_AGENT_HEADER_VALUE)
+                      .build()));
+    }
     return builder.build();
   }
 

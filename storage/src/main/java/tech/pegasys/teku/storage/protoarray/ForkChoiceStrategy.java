@@ -27,6 +27,7 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Predicate;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
@@ -849,14 +850,34 @@ public class ForkChoiceStrategy implements BlockMetadataStore, ReadOnlyForkChoic
 
   @Override
   public void processAllBeaconBlocksInOrder(final BeaconBlockProcessor beaconBlockProcessor) {
+    processBeaconBlocksInOrder(this::isBaseNode, beaconBlockProcessor);
+  }
+
+  /**
+   * Like {@link #processAllBeaconBlocksInOrder(BeaconBlockProcessor)}, but also visits blocks fork
+   * choice dropped because the execution layer invalidated them or a payload they build on. Their
+   * nodes stay in the protoarray until it is compacted, so finalization can still delete their hot
+   * database rows: otherwise nothing ever deletes them.
+   *
+   * <p>Blocks already pruned at an earlier finalization also stay in the protoarray until it is
+   * compacted, but they are not visited: they are no longer indexed and were never invalid.
+   */
+  public void processAllBeaconBlocksForPruningInOrder(
+      final BeaconBlockProcessor beaconBlockProcessor) {
+    processBeaconBlocksInOrder(
+        node -> isBaseNode(node) || isInvalidBaseNode(node), beaconBlockProcessor);
+  }
+
+  private void processBeaconBlocksInOrder(
+      final Predicate<ProtoNode> includeNode, final BeaconBlockProcessor beaconBlockProcessor) {
     protoArrayLock.readLock().lock();
     try {
+      // Nodes are added after their parent, so this visits parents first
       for (final ProtoNode node : protoArray.getNodes()) {
-        if (!isBaseNode(node)) {
-          continue;
+        if (includeNode.test(node)) {
+          beaconBlockProcessor.process(
+              node.getBlockRoot(), node.getBlockSlot(), node.getParentRoot());
         }
-        beaconBlockProcessor.process(
-            node.getBlockRoot(), node.getBlockSlot(), node.getParentRoot());
       }
     } finally {
       protoArrayLock.readLock().unlock();
@@ -1121,6 +1142,16 @@ public class ForkChoiceStrategy implements BlockMetadataStore, ReadOnlyForkChoic
 
   private boolean isBaseNode(final ProtoNode node) {
     return blockNodeIndex.isBaseNode(node.getForkChoiceNode());
+  }
+
+  /**
+   * The node that stands for the beacon block itself, marked invalid. An invalid FULL variant alone
+   * only means the block's payload is invalid, not the block.
+   */
+  private boolean isInvalidBaseNode(final ProtoNode node) {
+    return node.isInvalid()
+        && node.getForkChoiceNode().payloadStatus()
+            == ForkChoicePayloadStatus.PAYLOAD_STATUS_PENDING;
   }
 
   public void onExecutionPayloadResult(

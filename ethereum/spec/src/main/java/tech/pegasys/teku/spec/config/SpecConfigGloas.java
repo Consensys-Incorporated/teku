@@ -52,10 +52,6 @@ public interface SpecConfigGloas extends SpecConfigFulu, NetworkingSpecConfigGlo
 
   int getMaxBuilderExitRequestsPerPayload();
 
-  long getBuilderRegistryLimit();
-
-  long getBuilderPendingWithdrawalsLimit();
-
   int getMaxBuildersPerWithdrawalsSweep();
 
   // EIP-8061: Increase exit and consolidation churn

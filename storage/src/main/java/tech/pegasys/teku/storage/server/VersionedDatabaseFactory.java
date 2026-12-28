@@ -28,6 +28,7 @@ import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.hyperledger.besu.plugin.services.metrics.Counter;
 import org.hyperledger.besu.plugin.services.metrics.LabelledMetric;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
+import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.io.SyncDataAccessor;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.version.VersionProvider;
@@ -74,12 +75,27 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
   private final boolean prunedSlotCompactionEnabled;
   private final SyncDataAccessor dbSettingFileSyncDataAccessor;
   private final Optional<Eth2Network> maybeNetwork;
+  private final StateDiffDagConfig stateDiffDagConfig;
+  private final boolean reconstructHistoricStatesEnabled;
 
   public VersionedDatabaseFactory(
       final MetricsSystem metricsSystem,
       final Path dataPath,
       final StorageConfiguration config,
       final Optional<Eth2Network> maybeNetwork) {
+    this(metricsSystem, dataPath, config, maybeNetwork, false);
+  }
+
+  /**
+   * @param reconstructHistoricStatesEnabled whether the node is to reconstruct historic states,
+   *     which a database that uses state diff storage refuses when it is opened
+   */
+  public VersionedDatabaseFactory(
+      final MetricsSystem metricsSystem,
+      final Path dataPath,
+      final StorageConfiguration config,
+      final Optional<Eth2Network> maybeNetwork,
+      final boolean reconstructHistoricStatesEnabled) {
 
     this.metricsSystem = metricsSystem;
     this.dataDirectory = dataPath.toFile();
@@ -92,6 +108,8 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
     this.storeNonCanonicalBlocks = config.isStoreNonCanonicalBlocksEnabled();
     this.rocksdbBlobDbEnabled = config.isRocksdbBlobDbEnabled();
     this.prunedSlotCompactionEnabled = config.isPrunedSlotCompactionEnabled();
+    this.stateDiffDagConfig = config.getStateDiffDagConfig();
+    this.reconstructHistoricStatesEnabled = reconstructHistoricStatesEnabled;
     this.spec = config.getSpec();
 
     this.dbDirectory = this.dataDirectory.toPath().resolve(DB_PATH).toFile();
@@ -110,9 +128,15 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
     checkEphemeryPeriod();
     validateDataPaths();
     final DatabaseVersion dbVersion = getDatabaseVersion();
+    validateStateDiffSupport(dbVersion);
     createDirectories(dbVersion);
     saveDatabaseVersion(dbVersion);
-    saveStorageMode(stateStorageMode);
+    // A directory without a mode file gets the requested mode now, so a first open that fails
+    // leaves it recorded rather than read as prune at the next start. A recorded mode is replaced
+    // only once the database opened in the new one: a refused open leaves the previous mode
+    if (!dbStorageModeFile.exists()) {
+      saveStorageMode(stateStorageMode);
+    }
 
     Database database;
     switch (dbVersion) {
@@ -188,9 +212,43 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
       }
       default -> throw new UnsupportedOperationException("Unhandled database version " + dbVersion);
     }
-    initDatabaseVersionMetrics(metricsSystem, dbVersion, stateStorageMode);
+    // The caller never gets a database that fails here, so it has to be closed to release its locks
+    try {
+      // The reconstruction writes legacy finalized states, which state diff storage never reads. A
+      // database that uses state diff storage by its marker alone is known only once it is open
+      if (reconstructHistoricStatesEnabled
+          && (stateDiffDagConfig.enabled() || database.isStateDiffStorageActive())) {
+        throw new InvalidConfigurationException(
+            StateDiffDagConfig.RECONSTRUCT_HISTORIC_STATES_MESSAGE);
+      }
+      initDatabaseVersionMetrics(metricsSystem, dbVersion, stateStorageMode);
+      // Last, so that a failure in any other step leaves the previous mode recorded
+      saveStorageMode(stateStorageMode);
+    } catch (final RuntimeException failure) {
+      try {
+        database.close();
+      } catch (final Exception e) {
+        failure.addSuppressed(e);
+      }
+      throw failure;
+    }
 
     return database;
+  }
+
+  private void validateStateDiffSupport(final DatabaseVersion dbVersion) {
+    if (!stateDiffDagConfig.enabled()) {
+      return;
+    }
+    switch (dbVersion) {
+      case V4, V5, LEVELDB1 ->
+          throw DatabaseStorageException.unrecoverable(
+              "State diff storage requires a V6 database, but the database version is "
+                  + dbVersion.getValue());
+      default -> {
+        // V6 family (single database) supports state diffs
+      }
+    }
   }
 
   private void warnLevelDbDeprecation() {
@@ -289,7 +347,8 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
           stateStorageMode,
           stateStorageFrequency,
           storeNonCanonicalBlocks,
-          spec);
+          spec,
+          stateDiffDagConfig);
     } catch (final IOException e) {
       throw DatabaseStorageException.unrecoverable("Failed to read metadata", e);
     }
@@ -338,7 +397,8 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
           stateStorageMode,
           stateStorageFrequency,
           storeNonCanonicalBlocks,
-          spec);
+          spec,
+          stateDiffDagConfig);
     } catch (final IOException e) {
       throw DatabaseStorageException.unrecoverable("Failed to read metadata", e);
     }
@@ -357,7 +417,8 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
           stateStorageMode,
           storeNonCanonicalBlocks,
           maxKnownNodeCacheSize,
-          spec);
+          spec,
+          stateDiffDagConfig);
     } catch (final IOException e) {
       throw DatabaseStorageException.unrecoverable("Failed to read metadata", e);
     }
@@ -375,7 +436,8 @@ public class VersionedDatabaseFactory implements DatabaseFactory {
           stateStorageMode,
           storeNonCanonicalBlocks,
           maxKnownNodeCacheSize,
-          spec);
+          spec,
+          stateDiffDagConfig);
     } catch (final IOException e) {
       throw DatabaseStorageException.unrecoverable("Failed to read metadata", e);
     }

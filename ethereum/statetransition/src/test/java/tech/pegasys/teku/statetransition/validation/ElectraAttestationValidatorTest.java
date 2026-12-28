@@ -15,17 +15,21 @@ package tech.pegasys.teku.statetransition.validation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
+import static tech.pegasys.teku.infrastructure.unsigned.UInt64.ONE;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.ACCEPT;
 import static tech.pegasys.teku.statetransition.validation.ValidationResultCode.IGNORE;
 
 import java.util.function.Consumer;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.builder.SpecConfigBuilder;
+import tech.pegasys.teku.spec.datastructures.blocks.StateAndBlockSummary;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
+import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 
 public class ElectraAttestationValidatorTest extends DenebAttestationValidatorTest {
@@ -56,6 +60,51 @@ public class ElectraAttestationValidatorTest extends DenebAttestationValidatorTe
         .isEqualTo(
             InternalValidationResult.reject(
                 "Rejecting attestation because committee bits count is not 1"));
+  }
+
+  @Test
+  public void shouldRejectAggregateWithMoreAggregationBitsThanMaxCommitteeSizeBeforeDeferring() {
+    final int maxValidatorsPerCommittee =
+        spec.getGenesisSpecConfig().getMaxValidatorsPerCommittee();
+    // Fits the SSZ limit of the type, which covers every committee of the slot
+    assertThat(attestationSchema.getAggregationBitsSchema().getMaxLength())
+        .isGreaterThan(maxValidatorsPerCommittee);
+
+    final Attestation attestation =
+        attestationForUnknownBlockAndTarget(maxValidatorsPerCommittee + 1);
+
+    assertThat(validate(attestation))
+        .isEqualTo(
+            InternalValidationResult.reject(
+                "Aggregation bits size %s is greater than MAX_VALIDATORS_PER_COMMITTEE",
+                maxValidatorsPerCommittee + 1));
+  }
+
+  @Test
+  public void shouldDeferAggregateWithMaxCommitteeSizeAggregationBitsForUnknownBlock() {
+    final int maxValidatorsPerCommittee =
+        spec.getGenesisSpecConfig().getMaxValidatorsPerCommittee();
+
+    final Attestation attestation = attestationForUnknownBlockAndTarget(maxValidatorsPerCommittee);
+
+    assertThat(validate(attestation)).isEqualTo(InternalValidationResult.SAVE_FOR_FUTURE);
+  }
+
+  private Attestation attestationForUnknownBlockAndTarget(final int aggregationBitsSize) {
+    final StateAndBlockSummary unknownBlock = chainBuilder.generateBlockAtSlot(ONE).toUnsigned();
+    chainUpdater.setCurrentSlot(ONE);
+    final Attestation attestation = attestationGenerator.validAttestation(unknownBlock);
+    final AttestationData data = attestation.getData();
+    return attestationSchema.create(
+        attestationSchema.getAggregationBitsSchema().ofBits(aggregationBitsSize, 0),
+        new AttestationData(
+            data.getSlot(),
+            data.getIndex(),
+            data.getBeaconBlockRoot(),
+            data.getSource(),
+            new Checkpoint(data.getTarget().getEpoch(), Bytes32.random())),
+        attestation.getAggregateSignature(),
+        attestation::getCommitteeBitsRequired);
   }
 
   @Test

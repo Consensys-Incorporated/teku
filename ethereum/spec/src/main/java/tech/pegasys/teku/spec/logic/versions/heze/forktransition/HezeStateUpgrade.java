@@ -19,6 +19,7 @@ import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
 import tech.pegasys.teku.spec.logic.common.forktransition.StateUpgrade;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
@@ -43,7 +44,8 @@ public class HezeStateUpgrade implements StateUpgrade<BeaconStateGloas> {
     final UInt64 epoch = beaconStateAccessors.getCurrentEpoch(preState);
     final BeaconStateGloas preStateGloas = BeaconStateGloas.required(preState);
 
-    return BeaconStateGloas.required(schemaDefinitions.getBeaconStateSchema().createEmpty())
+    return BeaconStateSchemaGloas.required(schemaDefinitions.getBeaconStateSchema())
+        .createEmptyWithTransitionCachesFrom(preState)
         .updatedGloas(
             state -> {
               BeaconStateFields.copyCommonFieldsFromSource(state, preState);

@@ -82,6 +82,7 @@ public class StorageConfiguration {
   private final boolean rocksdbBlobDbEnabled;
   private final boolean prunedSlotCompactionEnabled;
   private final Duration pruningWarnTimeout;
+  private final StateDiffDagConfig stateDiffDagConfig;
 
   private StorageConfiguration(
       final Eth1Address eth1DepositContract,
@@ -105,7 +106,8 @@ public class StorageConfiguration {
       final boolean forceClearDb,
       final boolean rocksdbBlobDbEnabled,
       final boolean prunedSlotCompactionEnabled,
-      final Duration pruningWarnTimeout) {
+      final Duration pruningWarnTimeout,
+      final StateDiffDagConfig stateDiffDagConfig) {
     this.eth1DepositContract = eth1DepositContract;
     this.dataStorageMode = dataStorageMode;
     this.dataStorageFrequency = dataStorageFrequency;
@@ -128,6 +130,7 @@ public class StorageConfiguration {
     this.rocksdbBlobDbEnabled = rocksdbBlobDbEnabled;
     this.prunedSlotCompactionEnabled = prunedSlotCompactionEnabled;
     this.pruningWarnTimeout = pruningWarnTimeout;
+    this.stateDiffDagConfig = stateDiffDagConfig;
   }
 
   public static Builder builder() {
@@ -222,6 +225,10 @@ public class StorageConfiguration {
     return pruningWarnTimeout;
   }
 
+  public StateDiffDagConfig getStateDiffDagConfig() {
+    return stateDiffDagConfig;
+  }
+
   public static final class Builder {
     private static final Logger LOG = LogManager.getLogger();
     private Eth1Address eth1DepositContract;
@@ -247,6 +254,7 @@ public class StorageConfiguration {
     private boolean rocksdbBlobDbEnabled = DEFAULT_ROCKSDB_BLOB_DB_ENABLED;
     private boolean prunedSlotCompactionEnabled = DEFAULT_PRUNED_SLOT_COMPACTION_ENABLED;
     private Duration pruningWarnTimeout = DEFAULT_PRUNING_WARN_TIMEOUT;
+    private boolean stateDiffsEnabled = false;
 
     private Builder() {}
 
@@ -420,6 +428,11 @@ public class StorageConfiguration {
       return this;
     }
 
+    public Builder stateDiffsEnabled(final boolean stateDiffsEnabled) {
+      this.stateDiffsEnabled = stateDiffsEnabled;
+      return this;
+    }
+
     public StorageConfiguration build() {
       determineDataStorageMode();
       validateStatePruningConfiguration();
@@ -445,7 +458,21 @@ public class StorageConfiguration {
           forceClearDb,
           rocksdbBlobDbEnabled,
           prunedSlotCompactionEnabled,
-          pruningWarnTimeout);
+          pruningWarnTimeout,
+          createStateDiffDagConfig());
+    }
+
+    /**
+     * The retained slots are part of the DAG configuration even when the flag is off: a database
+     * carrying the state diff marker uses the DAG whatever the flag says.
+     */
+    private StateDiffDagConfig createStateDiffDagConfig() {
+      if (stateDiffsEnabled && dataStorageFrequency != DEFAULT_STORAGE_FREQUENCY) {
+        LOG.warn(
+            "--data-storage-archive-frequency ({}) is ignored when state diff storage is enabled",
+            dataStorageFrequency);
+      }
+      return new StateDiffDagConfig(stateDiffsEnabled, retainedSlots);
     }
 
     private void determineDataStorageMode() {

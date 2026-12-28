@@ -15,19 +15,25 @@ package tech.pegasys.teku.spec.logic.versions.gloas.helpers;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static tech.pegasys.teku.spec.logic.common.helpers.MathHelpers.uint64ToBytes;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.IntStream;
+import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
+import tech.pegasys.teku.spec.constants.Domain;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestation;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationData;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationSchema;
@@ -57,6 +63,37 @@ public class BeaconStateAccessorsGloasTest {
   private final BeaconStateAccessorsGloas forkedBeaconStateAccessors =
       BeaconStateAccessorsGloas.required(
           forkedSpec.forMilestone(SpecMilestone.GLOAS).beaconStateAccessors());
+
+  @Test
+  void computePtcMatchesConcatenatedCommitteesForUnevenSlotSizes() {
+    final BeaconState state = activeStateWithValidators(131);
+    final UInt64 committees = beaconStateAccessors.getCommitteeCountPerSlot(state, UInt64.ZERO);
+    assertThat(committees.intValue()).isGreaterThan(1);
+    final MiscHelpersGloas helpers = MiscHelpersGloas.required(spec.getGenesisSpec().miscHelpers());
+    for (int i = 0; i < configGloas().getSlotsPerEpoch(); i++) {
+      final UInt64 slot = UInt64.valueOf(i);
+      final IntList expectedIndices = new IntArrayList();
+      UInt64.range(UInt64.ZERO, committees)
+          .forEach(
+              index ->
+                  expectedIndices.addAll(
+                      beaconStateAccessors.getBeaconCommittee(state, slot, index)));
+      final Bytes32 seed =
+          Hash.sha256(
+              Bytes.concatenate(
+                  beaconStateAccessors.getSeed(state, UInt64.ZERO, Domain.PTC_ATTESTER),
+                  uint64ToBytes(slot)));
+      final IntList expected =
+          helpers.computeBalanceWeightedSelection(
+              state,
+              expectedIndices,
+              seed,
+              configGloas().getPayloadTimelinessCommitteeSize(),
+              false);
+      assertThat(beaconStateAccessors.computePtc(state, slot).toIntList().toIntArray())
+          .containsExactly(expected.toIntArray());
+    }
+  }
 
   @Test
   void getBuilderIndex_shouldReturnBuilderIndex() {

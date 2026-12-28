@@ -19,6 +19,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.LIBP2P_GOSSIP;
 
+import io.libp2p.core.PeerId;
 import io.libp2p.pubsub.PubsubProtocol;
 import io.libp2p.pubsub.gossip.GossipRouter;
 import io.libp2p.pubsub.gossip.GossipRouterEventBroadcaster;
@@ -26,6 +27,7 @@ import java.util.Set;
 import org.hyperledger.besu.plugin.services.metrics.MetricCategory;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.networking.p2p.gossip.PreparedGossipMessageFactory;
 import tech.pegasys.teku.networking.p2p.gossip.TopicHandler;
@@ -63,6 +65,28 @@ class LibP2PGossipNetworkTest {
 
     verify(router).subscribe(TOPIC);
     assertThat(broadcaster.getListeners()).isEmpty();
+  }
+
+  @Test
+  void countsSlowPeerEventsWithDefaultMetricCategories() {
+    final StubMetricsSystem defaultCategories =
+        new StubMetricsSystem() {
+          @Override
+          public Set<MetricCategory> getEnabledCategories() {
+            return Set.copyOf(TekuMetricCategory.defaultCategories());
+          }
+        };
+    createNetwork(defaultCategories);
+    assertThat(broadcaster.getListeners())
+        .singleElement()
+        .isInstanceOf(GossipPeerHealthMetricsListener.class);
+
+    broadcaster.notifySlowPeer(PeerId.random());
+
+    assertThat(
+            defaultCategories.getCounterValue(
+                TekuMetricCategory.LIBP2P, "gossipsub_slow_peer_events_total"))
+        .isEqualTo(1);
   }
 
   private LibP2PGossipNetwork createNetwork(final StubMetricsSystem metrics) {

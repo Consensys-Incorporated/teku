@@ -31,6 +31,7 @@ import tech.pegasys.teku.beacon.sync.gossip.blobs.RecentBlobSidecarsFetcher;
 import tech.pegasys.teku.beacon.sync.gossip.blocks.RecentBlocksFetchService;
 import tech.pegasys.teku.beacon.sync.gossip.executionpayloads.RecentExecutionPayloadsFetcher;
 import tech.pegasys.teku.beacon.sync.historical.HistoricalBlockSyncService;
+import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.AsyncRunnerFactory;
@@ -42,6 +43,7 @@ import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.blobs.BlobSidecarManager;
 import tech.pegasys.teku.statetransition.blobs.BlockBlobSidecarsTrackersPool;
 import tech.pegasys.teku.statetransition.block.BlockImporter;
@@ -157,7 +159,11 @@ public class DefaultSyncServiceFactory implements SyncServiceFactory {
             blockBlobSidecarsTrackersPool,
             dasSamplerBasic,
             forwardSyncService,
-            fetchTaskFactory);
+            fetchTaskFactory,
+            spec,
+            recentChainData,
+            new SigningRootUtil(spec),
+            BLSSignatureVerifier.SIMPLE);
     final RecentBlobSidecarsFetcher recentBlobSidecarsFetcher =
         RecentBlobSidecarsFetcher.create(
             spec, asyncRunner, blockBlobSidecarsTrackersPool, forwardSyncService, fetchTaskFactory);
@@ -169,7 +175,8 @@ public class DefaultSyncServiceFactory implements SyncServiceFactory {
             fetchTaskFactory,
             executionPayloadManager,
             payloadAttestationPool,
-            pendingPayloadAttestations);
+            pendingPayloadAttestations,
+            recentChainData);
 
     final SyncStateTracker syncStateTracker = createSyncStateTracker(forwardSyncService);
     eventChannels.subscribe(SlotEventsChannel.class, syncStateTracker);

@@ -27,7 +27,9 @@ import static tech.pegasys.teku.statetransition.datacolumns.DataAvailabilitySamp
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -38,6 +40,8 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
+import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.client.RecentChainData.BlockProposerSigningContext;
 
 public class DasPreSamplerTest {
 
@@ -50,9 +54,16 @@ public class DasPreSamplerTest {
       mock(CustodyGroupCountManager.class);
   private final BlobKzgCommitmentsProvider blobKzgCommitmentsProvider =
       mock(BlobKzgCommitmentsProvider.class);
+  private final RecentChainData recentChainData = mock(RecentChainData.class);
 
   private final DasPreSampler dasPreSampler =
-      new DasPreSampler(sampler, custody, custodyGroupCountManager, blobKzgCommitmentsProvider);
+      new DasPreSampler(
+          sampler, custody, custodyGroupCountManager, blobKzgCommitmentsProvider, recentChainData);
+
+  @BeforeEach
+  void setUp() {
+    when(recentChainData.getSpec()).thenReturn(spec);
+  }
 
   @Test
   void onNewPreImportBlocks_shouldNotSampleWhenEligibilityIsNotRequired() {
@@ -86,6 +97,7 @@ public class DasPreSamplerTest {
         .thenReturn(NOT_REQUIRED_OLD_EPOCH);
 
     // Setup for the block that will be sampled
+    makeProposerKeyAvailable(blockToSample);
     when(custodyGroupCountManager.getSamplingColumnIndices()).thenReturn(Set.of());
     when(sampler.checkDataAvailability(blockToSample.getSlot(), blockToSample.getRoot()))
         .thenReturn(SafeFuture.completedFuture(null));
@@ -117,6 +129,7 @@ public class DasPreSamplerTest {
         new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), UInt64.valueOf(5));
 
     when(sampler.checkSamplingEligibility(block.getMessage())).thenReturn(REQUIRED);
+    makeProposerKeyAvailable(block);
     when(custodyGroupCountManager.getSamplingColumnIndices()).thenReturn(columnIndices);
     when(custody.hasCustodyDataColumnSidecar(any())).thenReturn(SafeFuture.completedFuture(false));
     when(sampler.checkDataAvailability(block.getSlot(), block.getRoot()))
@@ -143,6 +156,7 @@ public class DasPreSamplerTest {
         new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), UInt64.valueOf(4));
 
     when(sampler.checkSamplingEligibility(block.getMessage())).thenReturn(REQUIRED);
+    makeProposerKeyAvailable(block);
     when(custodyGroupCountManager.getSamplingColumnIndices()).thenReturn(columnIndices);
 
     // col2 is in custody, col4 is not
@@ -165,5 +179,44 @@ public class DasPreSamplerTest {
 
     verify(sampler).checkDataAvailability(block.getSlot(), block.getRoot());
     verify(sampler).flush();
+  }
+
+  @Test
+  void shouldReuseCustodyButDeferRpcWhenProposerKeyIsUnavailable() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(1);
+    final DataColumnSlotAndIdentifier column =
+        new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), UInt64.ONE);
+    when(sampler.checkSamplingEligibility(block.getMessage())).thenReturn(REQUIRED);
+    when(custodyGroupCountManager.getSamplingColumnIndices()).thenReturn(Set.of(UInt64.ONE));
+    when(custody.hasCustodyDataColumnSidecar(column)).thenReturn(SafeFuture.completedFuture(true));
+
+    dasPreSampler.onNewPreImportBlocks(List.of(block));
+
+    verify(sampler).onNewValidatedDataColumnSidecar(column, RemoteOrigin.CUSTODY);
+    verify(sampler, never()).checkDataAvailability(any(), any());
+  }
+
+  @Test
+  void shouldNotRequireProposerKeyWhenSidecarsHaveNoSignedHeader() {
+    final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
+    final SignedBeaconBlock block = new DataStructureUtil(gloasSpec).randomSignedBeaconBlock(1);
+    when(recentChainData.getSpec()).thenReturn(gloasSpec);
+    when(sampler.checkSamplingEligibility(block.getMessage())).thenReturn(REQUIRED);
+    when(custodyGroupCountManager.getSamplingColumnIndices()).thenReturn(Set.of());
+    when(sampler.checkDataAvailability(block.getSlot(), block.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(null));
+
+    dasPreSampler.onNewPreImportBlocks(List.of(block));
+
+    verify(sampler).checkDataAvailability(block.getSlot(), block.getRoot());
+    verify(recentChainData, never()).getBlockProposerSigningContext(any(), any());
+  }
+
+  private void makeProposerKeyAvailable(final SignedBeaconBlock block) {
+    when(recentChainData.getBlockProposerSigningContext(block.getRoot(), block.getProposerIndex()))
+        .thenReturn(
+            Optional.of(
+                new BlockProposerSigningContext(
+                    dataStructureUtil.randomPublicKey(), dataStructureUtil.randomBytes32())));
   }
 }

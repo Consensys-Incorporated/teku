@@ -19,6 +19,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.Timeout.ThreadMode;
 import tech.pegasys.teku.infrastructure.json.JsonUtil;
 import tech.pegasys.teku.infrastructure.json.exceptions.MissingRequiredFieldException;
 
@@ -142,6 +144,95 @@ class DeserializableObjectTypeDefinitionTest {
     assertThat(result.optional).isEmpty();
   }
 
+  @Test
+  void shouldBeEqualToStructurallyEqualDefinition() {
+    final DeserializableTypeDefinition<MutableValue> other =
+        DeserializableTypeDefinition.object(MutableValue.class)
+            .initializer(MutableValue::new)
+            .withField(
+                "required",
+                CoreTypes.STRING_TYPE,
+                MutableValue::getRequired,
+                MutableValue::setRequired)
+            .withOptionalField(
+                "optional",
+                CoreTypes.STRING_TYPE,
+                MutableValue::getOptional,
+                MutableValue::setOptional)
+            .build();
+
+    assertThat(other).isEqualTo(MUTABLE_TYPE_DEFINITION);
+    assertThat(other.hashCode()).isEqualTo(MUTABLE_TYPE_DEFINITION.hashCode());
+  }
+
+  @Test
+  void shouldNotBeEqualWhenOptionalFieldBecomesRequired() {
+    final DeserializableTypeDefinition<MutableValue> other =
+        DeserializableTypeDefinition.object(MutableValue.class)
+            .initializer(MutableValue::new)
+            .withField(
+                "required",
+                CoreTypes.STRING_TYPE,
+                MutableValue::getRequired,
+                MutableValue::setRequired)
+            .withField(
+                "optional",
+                CoreTypes.STRING_TYPE,
+                value -> value.getOptional().orElse(null),
+                (value, optional) -> value.setOptional(Optional.ofNullable(optional)))
+            .build();
+
+    assertThat(other).isNotEqualTo(MUTABLE_TYPE_DEFINITION);
+  }
+
+  @Test
+  void shouldNotBeEqualToSerializableOnlyDefinitionWithSameFields() {
+    final SerializableTypeDefinition<MutableValue> serializableOnly =
+        SerializableTypeDefinition.object(MutableValue.class)
+            .withField("required", CoreTypes.STRING_TYPE, MutableValue::getRequired)
+            .withOptionalField("optional", CoreTypes.STRING_TYPE, MutableValue::getOptional)
+            .build();
+
+    assertThat(serializableOnly).isNotEqualTo(MUTABLE_TYPE_DEFINITION);
+    assertThat(MUTABLE_TYPE_DEFINITION).isNotEqualTo(serializableOnly);
+  }
+
+  @Test
+  @Timeout(value = 10, threadMode = ThreadMode.SEPARATE_THREAD)
+  void shouldHashEachNestingLevelOnce() {
+    // Each nesting level used to hash its subtree four times (4^depth), so this never finished
+    final DeserializableTypeDefinition<NestedValue> type = nestedType(40);
+
+    assertThat(type.hashCode()).isEqualTo(nestedType(40).hashCode());
+    assertThat(type.getReferencedTypeDefinitions()).hasSize(40);
+  }
+
+  private static DeserializableTypeDefinition<NestedValue> nestedType(final int depth) {
+    DeserializableTypeDefinition<NestedValue> type =
+        DeserializableTypeDefinition.object(NestedValue.class)
+            .name("Leaf")
+            .initializer(NestedValue::new)
+            .build();
+    for (int level = 0; level < depth; level++) {
+      final DeserializableObjectTypeDefinitionBuilder<NestedValue, NestedValue> builder =
+          DeserializableTypeDefinition.object(NestedValue.class)
+              .name("Level" + level)
+              .initializer(NestedValue::new);
+      // Alternate required and optional fields to cover both field definition types
+      if (level % 2 == 0) {
+        builder.withField("child", type, NestedValue::getChild, NestedValue::setChild);
+      } else {
+        builder.withOptionalField(
+            "child",
+            type,
+            value -> Optional.ofNullable(value.getChild()),
+            (value, child) -> value.setChild(child.orElse(null)));
+      }
+      type = builder.build();
+    }
+    return type;
+  }
+
   private static class MutableValue {
     private String required;
     private Optional<String> optional;
@@ -160,6 +251,18 @@ class DeserializableObjectTypeDefinitionTest {
 
     public void setOptional(final Optional<String> optional) {
       this.optional = optional;
+    }
+  }
+
+  private static class NestedValue {
+    private NestedValue child;
+
+    public NestedValue getChild() {
+      return child;
+    }
+
+    public void setChild(final NestedValue child) {
+      this.child = child;
     }
   }
 

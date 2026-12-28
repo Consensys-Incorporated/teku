@@ -52,6 +52,7 @@ import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarArchiveRec
 import tech.pegasys.teku.statetransition.datacolumns.log.rpc.DasReqRespLogger;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.store.MemKeyValueStore;
 
 public class Eth2PeerManagerTest {
 
@@ -80,7 +81,7 @@ public class Eth2PeerManagerTest {
           new NoOpMetricsSystem(),
           eth2PeerFactory,
           statusMessageFactory,
-          new MetadataMessagesFactory(),
+          new MetadataMessagesFactory(new MemKeyValueStore<>()),
           rpcEncoding,
           Eth2P2PNetworkBuilder.DEFAULT_ETH2_RPC_PING_INTERVAL,
           Eth2P2PNetworkBuilder.DEFAULT_ETH2_RPC_OUTSTANDING_PING_THRESHOLD,

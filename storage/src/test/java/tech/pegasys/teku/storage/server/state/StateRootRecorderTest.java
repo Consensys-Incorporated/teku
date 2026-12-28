@@ -95,4 +95,27 @@ public class StateRootRecorderTest {
     assertThat(stateRoots.size())
         .isEqualTo(spec.getGenesisSpecConfig().getSlotsPerHistoricalRoot() + 1);
   }
+
+  @Test
+  public void shouldNeedAStateOnlyNearTheEndOfTheStateRootsVector() {
+    final int slotsPerHistoricalRoot = spec.getGenesisSpecConfig().getSlotsPerHistoricalRoot();
+    final int threshold = slotsPerHistoricalRoot - slotsPerHistoricalRoot / 4;
+    final StateRootRecorder stateRootRecorder =
+        new StateRootRecorder(slot, (stateRoot, slot) -> stateRoots.put(slot, stateRoot), spec);
+    assertThat(stateRootRecorder.isStateDue(slot.plus(ONE))).isFalse();
+    assertThat(stateRootRecorder.isStateDue(slot.plus(threshold))).isFalse();
+    assertThat(stateRootRecorder.isStateDue(slot.plus(threshold + 1))).isTrue();
+    assertThat(stateRootRecorder.isStateDue(slot.plus(slotsPerHistoricalRoot + 1))).isTrue();
+  }
+
+  @Test
+  public void shouldTellAStateBeyondTheRootsStillToRecord() {
+    final int slotsPerHistoricalRoot = spec.getGenesisSpecConfig().getSlotsPerHistoricalRoot();
+    final StateRootRecorder stateRootRecorder =
+        new StateRootRecorder(slot, (stateRoot, slot) -> stateRoots.put(slot, stateRoot), spec);
+    assertThat(stateRootRecorder.isStateBeyondRecordedRoots(slot.plus(slotsPerHistoricalRoot)))
+        .isFalse();
+    assertThat(stateRootRecorder.isStateBeyondRecordedRoots(slot.plus(slotsPerHistoricalRoot + 1)))
+        .isTrue();
+  }
 }

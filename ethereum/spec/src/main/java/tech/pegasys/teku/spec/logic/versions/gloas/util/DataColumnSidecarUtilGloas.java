@@ -60,6 +60,11 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
     this.miscHelpersGloas = miscHelpersGloas;
   }
 
+  @Override
+  public boolean hasSignedBlockHeader() {
+    return false;
+  }
+
   /**
    * Perform slot timing gossip validation checks. Gossip rule: [IGNORE] The sidecar is not from a
    * future slot (MAY be queued for processing at the appropriate slot).

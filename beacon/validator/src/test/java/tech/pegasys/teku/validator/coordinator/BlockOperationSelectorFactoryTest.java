@@ -428,7 +428,7 @@ class BlockOperationSelectorFactoryTest {
     final CapturingBeaconBlockBodyBuilder hezeBodyBuilder =
         new CapturingBeaconBlockBodyBuilder(false) {
           @Override
-          public Boolean supportsEth1DataAndDeposits() {
+          public boolean supportsEth1DataAndDeposits() {
             return false;
           }
         };

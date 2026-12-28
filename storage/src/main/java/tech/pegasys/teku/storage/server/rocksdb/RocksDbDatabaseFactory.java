@@ -17,13 +17,16 @@ import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAG
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAGE_FINALIZED_DB;
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAGE_HOT_DB;
 
+import java.util.Set;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.storage.server.Database;
+import tech.pegasys.teku.storage.server.StateDiffDagConfig;
 import tech.pegasys.teku.storage.server.StateStorageMode;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreAccessor;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreConfiguration;
 import tech.pegasys.teku.storage.server.kvstore.KvStoreDatabase;
+import tech.pegasys.teku.storage.server.kvstore.schema.KvStoreColumn;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaCombinedSnapshotState;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaFinalizedSnapshotStateAdapter;
 import tech.pegasys.teku.storage.server.kvstore.schema.SchemaHotAdapter;
@@ -31,6 +34,17 @@ import tech.pegasys.teku.storage.server.kvstore.schema.V6SchemaCombinedSnapshot;
 import tech.pegasys.teku.storage.server.kvstore.schema.V6SchemaCombinedTreeState;
 
 public class RocksDbDatabaseFactory {
+
+  /**
+   * Finalized blocks are only deleted by block pruning, which runs only in modes that do not store
+   * all blocks. The other modes create no new garbage in that column, so blob garbage collection
+   * would only rewrite live blocks. After a switch from a pruning mode, the few pruned blocks that
+   * share a blob file with live ones keep their space.
+   */
+  private static Set<KvStoreColumn<?, ?>> columnsWithoutBlobGarbageCollection(
+      final StateStorageMode stateStorageMode, final KvStoreColumn<?, ?> finalizedBlocksBySlot) {
+    return stateStorageMode.storesAllBlocks() ? Set.of(finalizedBlocksBySlot) : Set.of();
+  }
 
   public static Database createV4(
       final MetricsSystem metricsSystem,
@@ -61,7 +75,9 @@ public class RocksDbDatabaseFactory {
             schemaFinalized.getAllColumns(),
             schemaFinalized.getDeletedColumnIds(),
             schemaFinalized.getAllVariables(),
-            schemaFinalized.getDeletedVariableIds());
+            schemaFinalized.getDeletedVariableIds(),
+            columnsWithoutBlobGarbageCollection(
+                stateStorageMode, schemaFinalized.getColumnFinalizedBlocksBySlot()));
     return KvStoreDatabase.createV4(
         metricsSystem,
         hotDb,
@@ -81,7 +97,8 @@ public class RocksDbDatabaseFactory {
       final StateStorageMode stateStorageMode,
       final boolean storeNonCanonicalBlocks,
       final int maxKnownNodeCacheSize,
-      final Spec spec) {
+      final Spec spec,
+      final StateDiffDagConfig stateDiffDagConfig) {
 
     final V6SchemaCombinedTreeState schema = new V6SchemaCombinedTreeState(spec);
     final KvStoreAccessor db =
@@ -101,6 +118,7 @@ public class RocksDbDatabaseFactory {
         storeNonCanonicalBlocks,
         maxKnownNodeCacheSize,
         spec,
+        stateDiffDagConfig,
         hotConfiguration.prunedSlotCompactionEnabled());
   }
 
@@ -111,7 +129,8 @@ public class RocksDbDatabaseFactory {
       final StateStorageMode stateStorageMode,
       final long stateStorageFrequency,
       final boolean storeNonCanonicalBlocks,
-      final Spec spec) {
+      final Spec spec,
+      final StateDiffDagConfig stateDiffDagConfig) {
 
     final KvStoreAccessor db =
         RocksDbInstanceFactory.create(
@@ -121,7 +140,9 @@ public class RocksDbDatabaseFactory {
             schema.getAllColumns(),
             schema.getDeletedColumnIds(),
             schema.getAllVariables(),
-            schema.getDeletedVariableIds());
+            schema.getDeletedVariableIds(),
+            columnsWithoutBlobGarbageCollection(
+                stateStorageMode, schema.getColumnFinalizedBlocksBySlot()));
 
     return KvStoreDatabase.createWithStateSnapshots(
         db,
@@ -130,6 +151,7 @@ public class RocksDbDatabaseFactory {
         stateStorageFrequency,
         storeNonCanonicalBlocks,
         spec,
+        stateDiffDagConfig,
         metricsSystem,
         hotConfiguration.prunedSlotCompactionEnabled());
   }

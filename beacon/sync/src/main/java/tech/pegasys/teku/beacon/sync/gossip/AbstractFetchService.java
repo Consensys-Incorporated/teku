@@ -117,7 +117,7 @@ public abstract class AbstractFetchService<K, T extends AbstractFetchTask<K, R>,
     asyncRunner
         .getDelayedFuture(delay)
         .finish(
-            () -> queueTask(task),
+            () -> requeueTask(task),
             (err) -> {
               task.cancel();
               LOG.error(
@@ -128,8 +128,17 @@ public abstract class AbstractFetchService<K, T extends AbstractFetchTask<K, R>,
             });
   }
 
+  /** Queues a task again once the delay before retrying it has passed. */
+  protected void requeueTask(final T task) {
+    queueTask(task);
+  }
+
   protected void queueTaskWithRetryDelay(final T task) {
-    final Duration delay = RETRY_DELAY_FUNCTION.getRetryDelay(task.getNumberOfRetries());
+    queueTaskWithRetryDelay(task, task.getNumberOfRetries());
+  }
+
+  protected void queueTaskWithRetryDelay(final T task, final int numberOfRetries) {
+    final Duration delay = RETRY_DELAY_FUNCTION.getRetryDelay(numberOfRetries);
     queueTaskWithDelay(task, delay);
   }
 

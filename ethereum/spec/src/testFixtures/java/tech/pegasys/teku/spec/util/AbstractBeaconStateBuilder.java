@@ -36,6 +36,7 @@ import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields;
+import tech.pegasys.teku.spec.datastructures.util.Eip8015RemovedFields;
 
 @SuppressWarnings("unchecked")
 public abstract class AbstractBeaconStateBuilder<
@@ -165,16 +166,16 @@ public abstract class AbstractBeaconStateBuilder<
             dataStructureUtil.getBeaconStateSchema().getHistoricalRootsSchema(),
             defaultItemsInSSZLists,
             dataStructureUtil::randomBytes32);
-    if (hasEth1Fields()) {
-      eth1Data = dataStructureUtil.randomEth1Data();
-      eth1DataVotes =
-          dataStructureUtil.randomSszList(
-              dataStructureUtil.getBeaconStateSchema().getEth1DataVotesSchema(),
-              dataStructureUtil.getEpochsPerEth1VotingPeriod()
-                  * (long) dataStructureUtil.getSlotsPerEpoch(),
-              dataStructureUtil::randomEth1Data);
-      eth1DepositIndex = dataStructureUtil.randomUInt64();
-    }
+    eth1Data = dataStructureUtil.randomEth1Data();
+    eth1DataVotes =
+        hasEth1Fields()
+            ? dataStructureUtil.randomSszList(
+                dataStructureUtil.getBeaconStateSchema().getEth1DataVotesSchema(),
+                dataStructureUtil.getEpochsPerEth1VotingPeriod()
+                    * (long) dataStructureUtil.getSlotsPerEpoch(),
+                dataStructureUtil::randomEth1Data)
+            : Eip8015RemovedFields.EMPTY_ETH1_DATA_VOTES;
+    eth1DepositIndex = dataStructureUtil.randomUInt64();
     validators =
         dataStructureUtil.randomSszList(
             dataStructureUtil.getBeaconStateSchema().getValidatorsSchema(),

@@ -18,6 +18,7 @@ import tech.pegasys.teku.beacon.sync.fetch.FetchTaskFactory;
 import tech.pegasys.teku.beacon.sync.forward.ForwardSyncService;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.service.serviceutils.ServiceFacade;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -27,6 +28,7 @@ import tech.pegasys.teku.statetransition.execution.ExecutionPayloadManager;
 import tech.pegasys.teku.statetransition.execution.ReceivedExecutionPayloadEventsChannel;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
 import tech.pegasys.teku.statetransition.util.PendingPool;
+import tech.pegasys.teku.storage.client.RecentChainData;
 
 public interface RecentExecutionPayloadsFetcher
     extends ServiceFacade, ReceivedExecutionPayloadEventsChannel {
@@ -38,6 +40,9 @@ public interface RecentExecutionPayloadsFetcher
 
         @Override
         public void requestRecentExecutionPayload(final Bytes32 beaconBlockRoot) {}
+
+        @Override
+        public void onPayloadDue(final UInt64 slot) {}
 
         @Override
         public void cancelRecentExecutionPayloadRequest(final Bytes32 beaconBlockRoot) {}
@@ -78,7 +83,8 @@ public interface RecentExecutionPayloadsFetcher
       final FetchTaskFactory fetchTaskFactory,
       final ExecutionPayloadManager executionPayloadManager,
       final PayloadAttestationPool payloadAttestationPool,
-      final PendingPool<PayloadAttestationMessage> pendingPayloadAttestationsPool) {
+      final PendingPool<PayloadAttestationMessage> pendingPayloadAttestationsPool,
+      final RecentChainData recentChainData) {
     final RecentExecutionPayloadsFetcher recentExecutionPayloadsFetcher;
     if (spec.isMilestoneSupported(SpecMilestone.GLOAS)) {
       recentExecutionPayloadsFetcher =
@@ -88,7 +94,8 @@ public interface RecentExecutionPayloadsFetcher
               fetchTaskFactory,
               executionPayloadManager,
               payloadAttestationPool,
-              pendingPayloadAttestationsPool);
+              pendingPayloadAttestationsPool,
+              recentChainData);
     } else {
       recentExecutionPayloadsFetcher = RecentExecutionPayloadsFetcher.NOOP;
     }
@@ -99,6 +106,13 @@ public interface RecentExecutionPayloadsFetcher
   void subscribeExecutionPayloadFetched(ExecutionPayloadSubscriber subscriber);
 
   void requestRecentExecutionPayload(Bytes32 beaconBlockRoot);
+
+  /**
+   * Called at payload due. Fetches the payload of the head block if the head is from this slot and
+   * its payload hasn't been imported, which happens when the payload was missed or dropped. The
+   * fetch is retried within the slot and given up once the slot is over.
+   */
+  void onPayloadDue(UInt64 slot);
 
   void cancelRecentExecutionPayloadRequest(Bytes32 beaconBlockRoot);
 }

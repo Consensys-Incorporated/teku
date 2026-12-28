@@ -116,6 +116,7 @@ import tech.pegasys.teku.networking.eth2.peers.DataColumnPeerManagerImpl;
 import tech.pegasys.teku.networking.eth2.peers.MetadataDasPeerCustodyTracker;
 import tech.pegasys.teku.networking.p2p.discovery.DiscoveryConfig;
 import tech.pegasys.teku.networking.p2p.discovery.discv5.DiscV5Service;
+import tech.pegasys.teku.networking.p2p.discovery.discv5.SecretKeyParser;
 import tech.pegasys.teku.networking.p2p.libp2p.LibP2PPrivateKeyLoader;
 import tech.pegasys.teku.networks.Eth2NetworkConfiguration;
 import tech.pegasys.teku.networks.StateBoostrapConfig;
@@ -315,6 +316,7 @@ import tech.pegasys.teku.storage.server.DataColumnSidecarNetworkRetrieverImpl;
 import tech.pegasys.teku.storage.store.FileKeyValueStore;
 import tech.pegasys.teku.storage.store.KeyValueStore;
 import tech.pegasys.teku.storage.store.StoreConfig;
+import tech.pegasys.teku.validator.api.BuilderWarmupChannel;
 import tech.pegasys.teku.validator.api.InteropConfig;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.api.ValidatorPerformanceTrackingMode;
@@ -439,6 +441,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
   protected volatile DataColumnSidecarManager dataColumnSidecarManager;
   protected volatile ProposerPreferencesManager proposerPreferencesManager;
   protected volatile StakedBuilderClientProvider stakedBuilderClientProvider;
+  private volatile BuilderWarmupScheduler builderWarmupScheduler;
   protected volatile ExecutionPayloadBidManager executionPayloadBidManager;
   protected volatile ExecutionPayloadManager executionPayloadManager;
   protected volatile ExecutionProofManager executionProofManager;
@@ -645,6 +648,9 @@ public class BeaconChainController extends Service implements BeaconChainControl
   @Override
   protected SafeFuture<?> doStop() {
     LOG.debug("Stopping {}", this.getClass().getSimpleName());
+    if (builderWarmupScheduler != null) {
+      builderWarmupScheduler.stop();
+    }
     return SafeFuture.allOf(
             // Stopped before the fork-choice executor below, so no in-flight fast confirmation
             // work is submitted to a stopped event thread and logged as an error.
@@ -1072,7 +1078,19 @@ public class BeaconChainController extends Service implements BeaconChainControl
           beaconConfig
               .executionPayloadBidCircuitBreakerFactory()
               .create(recentChainData::getForkChoiceStrategy);
-      stakedBuilderClientProvider = new OkHttpStakedBuilderClientProvider(spec, beaconAsyncRunner);
+      stakedBuilderClientProvider =
+          new OkHttpStakedBuilderClientProvider(
+              spec,
+              beaconAsyncRunner,
+              beaconConfig.executionLayerConfig().getBuilderSetUserAgentHeader());
+      builderWarmupScheduler =
+          new BuilderWarmupScheduler(
+              spec,
+              beaconAsyncRunner,
+              timeProvider,
+              stakedBuilderClientProvider,
+              recentChainData.getGenesisTime());
+      eventChannels.subscribe(BuilderWarmupChannel.class, builderWarmupScheduler);
       final BuilderBidValidator bidValidator =
           new BuilderBidValidator(
               spec, proposerPreferencesManager, recentChainData, gossipValidationHelper);
@@ -1104,6 +1122,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
       executionPayloadBidManager = defaultExecutionPayloadBidManager;
     } else {
       stakedBuilderClientProvider = StakedBuilderClientProvider.NOOP;
+      builderWarmupScheduler = null;
       executionPayloadBidManager = ExecutionPayloadBidManager.NOOP;
     }
   }
@@ -1314,7 +1333,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
               this.dataAvailabilitySampler,
               this.dataColumnSidecarCustodyRef.get(),
               custodyGroupCountManager,
-              blobKzgCommitmentsProvider);
+              blobKzgCommitmentsProvider,
+              recentChainData);
       eventChannels.subscribe(SyncPreImportBlockChannel.class, dasPreSampler::onNewPreImportBlocks);
     }
   }
@@ -2425,7 +2445,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
         new LibP2PPrivateKeyLoader(
                 keyValueStore, beaconConfig.p2pConfig().getNetworkConfig().getPrivateKeySource())
             .get();
-    return UInt256.fromBytes(DiscV5Service.computeNodeId(Bytes.wrap(privateKey.raw())));
+    return UInt256.fromBytes(
+        DiscV5Service.computeNodeId(SecretKeyParser.toDiscoveryPrivateKey(privateKey)));
   }
 
   private void publishLightClientUpdate(

@@ -188,7 +188,7 @@ public class SingleAttestationPoolPq extends AggregatingAttestationPool {
                       .getAttestationUtil()
                       .convertSingleAttestationToAggregated(state, single))));
     }
-    return singles;
+    return List.copyOf(singles);
   }
 
   private void addSingle(final PooledSingle single) {

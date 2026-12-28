@@ -32,4 +32,7 @@ public interface DataColumnReqResp {
   class DasColumnNotAvailableException extends DataColumnReqRespException {}
 
   class DasPeerDisconnectedException extends DataColumnReqRespException {}
+
+  /** The local node does not yet have the proposer key needed to verify the sidecar. */
+  class DasProposerKeyUnavailableException extends DataColumnReqRespException {}
 }

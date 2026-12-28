@@ -16,6 +16,7 @@ package tech.pegasys.teku.builder.rest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static tech.pegasys.teku.infrastructure.async.Waiter.waitFor;
+import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_ACCEPTED;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_INTERNAL_SERVER_ERROR;
 import static tech.pegasys.teku.infrastructure.http.HttpStatusCodes.SC_OK;
 
@@ -47,7 +48,7 @@ class OkHttpStakedBuilderClientProviderTest {
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
 
   private final OkHttpStakedBuilderClientProvider provider =
-      new OkHttpStakedBuilderClientProvider(spec, new StubAsyncRunner());
+      new OkHttpStakedBuilderClientProvider(spec, new StubAsyncRunner(), true);
 
   private final MockWebServer mockWebServer = new MockWebServer();
 
@@ -78,6 +79,22 @@ class OkHttpStakedBuilderClientProviderTest {
     final StakedBuilderClient client2 = provider.getClient("http://example.com/path2");
 
     assertThat(client1).isNotSameAs(client2);
+  }
+
+  @Test
+  void setsUserAgentHeader() throws Exception {
+    assertThat(sendBuilderPreferencesAndGetUserAgent(provider))
+        .isEqualTo(OkHttpStakedBuilderClientProvider.USER_AGENT_HEADER_VALUE)
+        .startsWith("teku/v");
+  }
+
+  @Test
+  void doesNotSetUserAgentHeaderWhenDisabled() throws Exception {
+    final OkHttpStakedBuilderClientProvider providerWithoutUserAgent =
+        new OkHttpStakedBuilderClientProvider(spec, new StubAsyncRunner(), false);
+
+    assertThat(sendBuilderPreferencesAndGetUserAgent(providerWithoutUserAgent))
+        .doesNotStartWith("teku/");
   }
 
   @Test
@@ -149,5 +166,20 @@ class OkHttpStakedBuilderClientProviderTest {
                         dataStructureUtil.randomSignedBuilderRequestAuth())))
         .rootCause()
         .hasMessageContaining("Builder API response exceeds 1 MB");
+  }
+
+  private String sendBuilderPreferencesAndGetUserAgent(
+      final OkHttpStakedBuilderClientProvider builderClientProvider) throws Exception {
+    mockWebServer.enqueue(new MockResponse().setResponseCode(SC_ACCEPTED));
+    mockWebServer.start();
+
+    waitFor(
+        builderClientProvider
+            .getClient(mockWebServer.url("/").toString())
+            .submitBuilderPreferences(
+                dataStructureUtil.randomPublicKey(),
+                dataStructureUtil.randomBuilderPreferencesRequest()));
+
+    return mockWebServer.takeRequest().getHeader("User-Agent");
   }
 }

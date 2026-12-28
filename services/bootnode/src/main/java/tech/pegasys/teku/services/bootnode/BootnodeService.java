@@ -25,6 +25,7 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.networking.eth2.P2PConfig;
 import tech.pegasys.teku.networking.p2p.discovery.DiscoveryService;
 import tech.pegasys.teku.networking.p2p.discovery.discv5.DiscV5Service;
+import tech.pegasys.teku.networking.p2p.discovery.discv5.SecretKeyParser;
 import tech.pegasys.teku.networking.p2p.libp2p.LibP2PNetwork.PrivateKeyProvider;
 import tech.pegasys.teku.networking.p2p.libp2p.LibP2PPrivateKeyLoader;
 import tech.pegasys.teku.networking.p2p.network.config.NetworkConfig;
@@ -78,7 +79,7 @@ public class BootnodeService extends Service {
             p2PConfig.getDiscoveryConfig(),
             networkConfig,
             kvStore,
-            Bytes.wrap(privateKeyProvider.get().raw()),
+            SecretKeyParser.toDiscoveryPrivateKey(privateKeyProvider.get()),
             currentSchemaDefinitionsSupplier,
             eth2NetworkConfiguration.getSpec().getNumberOfCustodyGroups(),
             DiscV5Service.createDefaultDiscoverySystemBuilder(),

@@ -34,6 +34,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.BlockContainer;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
+import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.heze.BeaconBlockBodyHezeImpl;
 import tech.pegasys.teku.spec.datastructures.blocks.versions.gloas.BlockContentsGloas;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBidSchema;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
@@ -74,6 +75,25 @@ public class BlockFactoryGloasTest extends AbstractBlockFactoryTest {
     assertThat(blockContainer).isInstanceOf(BlockContentsGloas.class);
     assertThat(blockContainer.getExecutionPayloadEnvelope()).isPresent();
     assertThat(blockContainer.getBlock().getBody()).isInstanceOf(BeaconBlockBodyGloas.class);
+  }
+
+  @Test
+  void shouldCreateHezeBlockWithoutEth1DataAndDeposits() {
+    final Spec hezeSpec =
+        TestSpecFactory.createMinimalHeze(
+            builder -> builder.blsSignatureVerifier(BLSSignatureVerifier.NOOP));
+    prepareBlobsBundle(hezeSpec, 3);
+
+    try (final LogCaptor logCaptor = LogCaptor.forClass(Eip8015RemovedFields.class)) {
+      final BlockContainer blockContainer =
+          assertBlockCreated(
+                  1, hezeSpec, false, state -> prepareValidPayload(hezeSpec, state), false, false)
+              .blockContainer();
+
+      assertThat(blockContainer.getBlock().getBody()).isInstanceOf(BeaconBlockBodyHezeImpl.class);
+      assertThat(logCaptor.getErrorLogs()).isEmpty();
+    }
+    verifyNoInteractions(depositProvider, eth1DataCache);
   }
 
   @Test

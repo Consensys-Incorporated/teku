@@ -32,7 +32,7 @@ public class BeaconBlockBodyBuilderHeze extends BeaconBlockBodyBuilderGloas {
   }
 
   @Override
-  public Boolean supportsEth1DataAndDeposits() {
+  public boolean supportsEth1DataAndDeposits() {
     return false;
   }
 

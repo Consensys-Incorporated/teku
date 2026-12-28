@@ -13,7 +13,6 @@
 
 package tech.pegasys.teku.spec.datastructures.execution.versions.gloas;
 
-import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsFieldsGloas.BUILDER_DEPOSITS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsFieldsGloas.BUILDER_EXITS;
 import static tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionRequestsFieldsGloas.CONSOLIDATIONS;
@@ -49,14 +48,6 @@ public class ExecutionRequestsSchemaGloas
     implements ExecutionRequestsSchema<ExecutionRequestsGloas> {
 
   private static final boolean[] ACTIVE_FIELDS = ProgressiveSchemaUtils.allActive(5);
-
-  public static ExecutionRequestsSchemaGloas required(final ExecutionRequestsSchema<?> schema) {
-    checkArgument(
-        schema instanceof ExecutionRequestsSchemaGloas,
-        "Expected a ExecutionRequestsSchemaGloas but was %s",
-        schema.getClass());
-    return (ExecutionRequestsSchemaGloas) schema;
-  }
 
   @SuppressWarnings("unchecked")
   public ExecutionRequestsSchemaGloas(

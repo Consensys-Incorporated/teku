@@ -34,6 +34,11 @@ public interface StakedBuilderClient {
       new StakedBuilderClient() {
 
         @Override
+        public SafeFuture<Void> status() {
+          return SafeFuture.COMPLETE;
+        }
+
+        @Override
         public SafeFuture<Optional<SignedExecutionPayloadBid>> getExecutionPayloadBid(
             final UInt64 slot,
             final Bytes32 parentHash,
@@ -66,6 +71,8 @@ public interface StakedBuilderClient {
       BLSPublicKey proposerPubkey,
       SignedBuilderRequestAuth auth)
       throws BuilderClientException;
+
+  SafeFuture<Void> status();
 
   SafeFuture<Void> submitBuilderPreferences(
       BLSPublicKey proposerPubkey, BuilderPreferencesRequest builderPreferencesRequest)

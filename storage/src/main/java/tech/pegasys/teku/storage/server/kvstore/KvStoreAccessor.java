@@ -14,6 +14,8 @@
 package tech.pegasys.teku.storage.server.kvstore;
 
 import com.google.errorprone.annotations.MustBeClosed;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -39,6 +41,18 @@ public interface KvStoreAccessor extends AutoCloseable {
   long size(KvStoreColumn<?, ?> column);
 
   <K, V> Map<K, V> getAll(KvStoreColumn<K, V> column);
+
+  /**
+   * Returns the values stored in {@code column} for {@code keys}, omitting keys without a value.
+   * Storage engines with a batched point lookup override this to read all keys at once.
+   */
+  default <K, V> Map<K, V> getAll(final KvStoreColumn<K, V> column, final Collection<K> keys) {
+    final Map<K, V> values = new HashMap<>();
+    for (final K key : keys) {
+      get(column, key).ifPresent(value -> values.put(key, value));
+    }
+    return values;
+  }
 
   /**
    * Returns the last entry with a key less than or equal to the given key.

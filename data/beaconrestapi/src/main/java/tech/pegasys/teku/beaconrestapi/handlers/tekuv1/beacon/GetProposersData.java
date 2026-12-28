@@ -42,8 +42,10 @@ public class GetProposersData extends RestApiEndpoint {
             .summary("Get current prepared beacon proposers and registered validators")
             .description(
                 "Get the current proposers information held by beacon node as result of "
-                    + "prepare_beacon_proposer and register_validator validator API calls. This API is "
-                    + "considered unstable and the returned data format may change in the future.")
+                    + "prepare_beacon_proposer and register_validator validator API calls. From Gloas, "
+                    + "prepared proposers come from accepted signed proposer preferences and "
+                    + "validators are no longer registered. This API is considered unstable and the "
+                    + "returned data format may change in the future.")
             .tags(TAG_EXPERIMENTAL)
             .response(SC_OK, "Request successful", ProposersData.getJsonTypeDefinition())
             .withServiceUnavailableResponse()

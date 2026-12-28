@@ -51,6 +51,8 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportRe
  */
 public interface DataColumnSidecarUtil {
 
+  boolean hasSignedBlockHeader();
+
   Optional<DataColumnSidecarValidationError> performSlotTimingValidation(
       DataColumnSidecar dataColumnSidecar, Predicate<UInt64> isSlotFromFuture);
 

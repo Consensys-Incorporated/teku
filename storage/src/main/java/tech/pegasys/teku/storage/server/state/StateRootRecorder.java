@@ -34,8 +34,28 @@ public class StateRootRecorder {
     this.slotsPerHistoricalRoot = UInt64.valueOf(spec.getSlotsPerHistoricalRoot(slot));
   }
 
+  /**
+   * Whether a state at {@code stateSlot} should be accepted rather than left out for a later one. A
+   * state records the roots of every slot since the last accepted state from its state roots
+   * vector, so states in between add nothing; one is due once three quarters of the vector are
+   * used, which leaves the last quarter to find a state before roots are missed.
+   */
+  public boolean isStateDue(final UInt64 stateSlot) {
+    final UInt64 margin = slotsPerHistoricalRoot.dividedBy(4);
+    return stateSlot.isGreaterThan(slot.plus(slotsPerHistoricalRoot).minus(margin));
+  }
+
+  /**
+   * Whether a state at {@code stateSlot} no longer holds the state roots of every slot since the
+   * last accepted state: accepting it leaves the roots of the slots its vector does not reach
+   * unrecorded.
+   */
+  public boolean isStateBeyondRecordedRoots(final UInt64 stateSlot) {
+    return stateSlot.isGreaterThan(slot.plus(slotsPerHistoricalRoot));
+  }
+
   public void acceptNextState(final BeaconState state) {
-    if (slot.plus(slotsPerHistoricalRoot).compareTo(state.getSlot()) < 0) {
+    if (isStateBeyondRecordedRoots(state.getSlot())) {
       final UInt64 floor = state.getSlot().minus(slotsPerHistoricalRoot);
       LOG.warn("Missing state root mappings from slot {} to {}", slot, floor);
       slot = floor;

@@ -183,19 +183,6 @@ class GossipMetricsListenerTest {
   }
 
   @Test
-  void countsMisbehaviourAndSlowPeerEvents() {
-    listener.notifyRouterMisbehavior(PeerId.random(), 5);
-    listener.notifySlowPeer(PeerId.random());
-
-    assertThat(
-            metricsSystem.getCounterValue(
-                LIBP2P_GOSSIP, "gossipsub_router_misbehaviour_events_total"))
-        .isEqualTo(1);
-    assertThat(metricsSystem.getCounterValue(LIBP2P_GOSSIP, "gossipsub_slow_peer_events_total"))
-        .isEqualTo(1);
-  }
-
-  @Test
   void meshGaugeSumsPeersAcrossEverySubnetOfATopicShape() {
     listener.notifyMeshed(PeerId.random(), ATTESTATION_SUBNET_0);
     listener.notifyMeshed(PeerId.random(), ATTESTATION_SUBNET_1);

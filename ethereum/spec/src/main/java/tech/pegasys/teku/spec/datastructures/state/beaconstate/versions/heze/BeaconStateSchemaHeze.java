@@ -123,7 +123,7 @@ public class BeaconStateSchemaHeze extends BeaconStateSchemaGloas {
   public BeaconStateHeze createEmptyWithTransitionCachesFrom(final BeaconState sourceState) {
     return new BeaconStateHezeImpl(
         this,
-        BeaconStateCache.getTransitionCaches(sourceState).copy(),
+        BeaconStateCache.getTransitionCaches(sourceState).copyWithNewValidatorCaches(),
         SlotCaches.createNewEmpty());
   }
 

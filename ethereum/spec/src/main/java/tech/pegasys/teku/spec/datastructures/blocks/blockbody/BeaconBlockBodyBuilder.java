@@ -46,11 +46,6 @@ public interface BeaconBlockBodyBuilder {
     throw new UnsupportedOperationException("Only a PQ block reveals RANDAO with a VRF proof");
   }
 
-  /** {@code eth1_data} and {@code deposits} were removed in Heze (EIP-8015). */
-  default Boolean supportsEth1DataAndDeposits() {
-    return true;
-  }
-
   BeaconBlockBodyBuilder eth1Data(Eth1Data eth1Data);
 
   BeaconBlockBodyBuilder graffiti(Bytes32 graffiti);
@@ -69,6 +64,11 @@ public interface BeaconBlockBodyBuilder {
   }
 
   BeaconBlockBodyBuilder voluntaryExits(SszList<SignedVoluntaryExit> voluntaryExits);
+
+  /** {@code eth1_data} and {@code deposits} were removed in Heze (EIP-8015). */
+  default boolean supportsEth1DataAndDeposits() {
+    return true;
+  }
 
   default Boolean supportsSyncAggregate() {
     return false;

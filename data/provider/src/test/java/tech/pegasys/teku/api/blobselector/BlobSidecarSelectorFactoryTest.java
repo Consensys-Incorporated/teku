@@ -25,6 +25,7 @@ import static org.mockito.Mockito.when;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestTemplate;
 import tech.pegasys.teku.api.exceptions.BadRequestException;
@@ -57,6 +58,11 @@ public class BlobSidecarSelectorFactoryTest {
   private final List<BlobSidecar> blobSidecars = data.randomBlobSidecars(3);
   private final BlobSidecarSelectorFactory blobSidecarSelectorFactory =
       new BlobSidecarSelectorFactory(spec, client, mock(BlobSidecarReconstructionProvider.class));
+
+  @BeforeEach
+  public void setup() {
+    when(client.isCanonicalBlock(any(), any(), any())).thenReturn(SafeFuture.completedFuture(true));
+  }
 
   @Test
   public void headSelector_shouldGetHeadBlobSidecars()
@@ -138,6 +144,31 @@ public class BlobSidecarSelectorFactoryTest {
             .getBlobSidecars(indices)
             .get();
     assertThat(result.get().getData()).isEqualTo(blobSidecars);
+  }
+
+  @Test
+  public void blockRootSelector_shouldNotBeFinalizedWhenNonCanonicalAtFinalizedSlot()
+      throws ExecutionException, InterruptedException {
+    when(client.getChainHead())
+        .thenReturn(Optional.of(ChainHead.create(data.randomSignedBlockAndState(100))));
+    when(client.isFinalized(block.getSlot())).thenReturn(true);
+    when(client.isCanonicalBlock(any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(false));
+    when(client.getFinalizedSlotByBlockRoot(block.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.empty()));
+    when(client.getBlockByBlockRoot(block.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(block)));
+    when(client.getBlobSidecars(block.getSlotAndBlockRoot(), indices))
+        .thenReturn(SafeFuture.completedFuture(blobSidecars));
+
+    final BlobSidecarsAndMetaData result =
+        blobSidecarSelectorFactory
+            .blockRootSelector(block.getRoot())
+            .getBlobSidecars(indices)
+            .get()
+            .orElseThrow();
+    assertThat(result.isCanonical()).isFalse();
+    assertThat(result.isFinalized()).isFalse();
   }
 
   @Test

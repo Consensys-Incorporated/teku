@@ -297,7 +297,7 @@ public abstract class AbstractCombinedChainDataClientTest {
                 targetBlock.getSlot(),
                 targetBlock.getRoot(),
                 client.getChainHead().orElseThrow().getRoot()))
-        .isTrue();
+        .isCompletedWithValue(true);
   }
 
   @Test
@@ -312,7 +312,7 @@ public abstract class AbstractCombinedChainDataClientTest {
                 bestBlock.getSlot(),
                 bestBlock.getRoot(),
                 client.getChainHead().orElseThrow().getRoot()))
-        .isTrue();
+        .isCompletedWithValue(true);
   }
 
   @Test
@@ -328,7 +328,7 @@ public abstract class AbstractCombinedChainDataClientTest {
                 targetBlock.getSlot(),
                 targetBlock.getRoot(),
                 client.getChainHead().orElseThrow().getRoot()))
-        .isFalse();
+        .isCompletedWithValue(false);
   }
 
   @Test
@@ -347,7 +347,7 @@ public abstract class AbstractCombinedChainDataClientTest {
                 orphanBlock.getSlot(),
                 orphanBlock.getRoot(),
                 client.getChainHead().orElseThrow().getRoot()))
-        .isFalse();
+        .isCompletedWithValue(false);
   }
 
   @Test

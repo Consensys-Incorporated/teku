@@ -13,8 +13,6 @@
 
 package tech.pegasys.teku.networking.eth2.gossip.subnets;
 
-import static java.util.Collections.emptySet;
-
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -81,7 +79,7 @@ public class NodeBasedStableSubnetSubscriber implements StableSubnetSubscriber {
     final MiscHelpers miscHelpers = spec.atSlot(currentSlot).miscHelpers();
     final int subnetsPerNode = miscHelpers.getSubnetsPerNode();
     if (subnetSubscriptions.size() >= subnetsPerNode) {
-      return emptySet();
+      return new HashSet<>();
     }
 
     final List<UInt64> nodeSubscribedSubnets =

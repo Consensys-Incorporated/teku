@@ -19,6 +19,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import tech.pegasys.teku.ethtests.TestFork;
@@ -125,7 +126,7 @@ public class PqVectors {
       overrides
           .keySet()
           .removeIf(key -> key.endsWith("_FORK_EPOCH") || key.endsWith("_FORK_VERSION"));
-      return overrides;
+      return Collections.unmodifiableMap(overrides);
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }

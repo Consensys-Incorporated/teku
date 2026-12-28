@@ -68,7 +68,7 @@ public final class SszPrimitiveTypeDefinitions {
           SszPrimitiveSchemas.UINT16_SCHEMA,
           DeserializableTypeDefinition.string(Integer.class)
               .formatter(Object::toString)
-              .parser(Integer::valueOf)
+              .parser(SszPrimitiveTypeDefinitions::parseUInt16)
               .example("1")
               .description("unsigned 16 bit integer")
               .format("uint16")
@@ -97,5 +97,13 @@ public final class SszPrimitiveTypeDefinitions {
         .pattern("^0x[a-fA-F0-9]{2,}$")
         .description(description)
         .build();
+  }
+
+  private static Integer parseUInt16(final String value) {
+    try {
+      return Integer.valueOf(value);
+    } catch (final NumberFormatException ex) {
+      throw new IllegalArgumentException("Invalid uint16 value: " + value, ex);
+    }
   }
 }

@@ -33,6 +33,7 @@ import org.apache.tuweni.units.bigints.UInt256;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.networking.p2p.discovery.DiscoveryNetwork;
 import tech.pegasys.teku.networking.p2p.discovery.DiscoveryPeer;
+import tech.pegasys.teku.networking.p2p.discovery.discv5.SecretKeyParser;
 import tech.pegasys.teku.networking.p2p.gossip.GossipNetwork;
 import tech.pegasys.teku.networking.p2p.gossip.TopicChannel;
 import tech.pegasys.teku.networking.p2p.gossip.TopicHandler;
@@ -142,7 +143,7 @@ public class LibP2PNetwork implements P2PNetwork<Peer> {
 
   @Override
   public Bytes getPrivateKey() {
-    return Bytes.wrap(privKey.raw());
+    return SecretKeyParser.toDiscoveryPrivateKey(privKey);
   }
 
   @Override

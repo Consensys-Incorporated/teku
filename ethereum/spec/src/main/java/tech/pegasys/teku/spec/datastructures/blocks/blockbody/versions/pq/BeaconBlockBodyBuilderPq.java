@@ -66,7 +66,7 @@ public class BeaconBlockBodyBuilderPq implements BeaconBlockBodyBuilder {
   }
 
   @Override
-  public Boolean supportsEth1DataAndDeposits() {
+  public boolean supportsEth1DataAndDeposits() {
     return false;
   }
 

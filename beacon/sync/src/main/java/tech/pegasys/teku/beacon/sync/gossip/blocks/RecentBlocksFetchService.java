@@ -13,22 +13,30 @@
 
 package tech.pegasys.teku.beacon.sync.gossip.blocks;
 
+import java.util.Optional;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.beacon.sync.fetch.FetchBlockTask;
+import tech.pegasys.teku.beacon.sync.fetch.FetchResult;
 import tech.pegasys.teku.beacon.sync.fetch.FetchTaskFactory;
 import tech.pegasys.teku.beacon.sync.forward.ForwardSync;
 import tech.pegasys.teku.beacon.sync.gossip.AbstractFetchService;
+import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
+import tech.pegasys.teku.networking.p2p.reputation.ReputationAdjustment;
+import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
+import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.PayloadAttestationMessage;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.blobs.BlockBlobSidecarsTrackersPool;
 import tech.pegasys.teku.statetransition.datacolumns.DasSamplerBasic;
 import tech.pegasys.teku.statetransition.util.PendingPool;
+import tech.pegasys.teku.storage.client.RecentChainData;
 
 public class RecentBlocksFetchService
     extends AbstractFetchService<Bytes32, FetchBlockTask, SignedBeaconBlock>
@@ -36,6 +44,7 @@ public class RecentBlocksFetchService
 
   private static final Logger LOG = LogManager.getLogger();
 
+  private final AsyncRunner asyncRunner;
   private final ForwardSync forwardSync;
   private final PendingPool<SignedBeaconBlock> pendingBlockPool;
   private final PendingPool<ValidatableAttestation> pendingAttestationsPool;
@@ -44,6 +53,10 @@ public class RecentBlocksFetchService
   private final FetchTaskFactory fetchTaskFactory;
   private final Subscribers<BlockSubscriber> blockSubscribers = Subscribers.create(true);
   private final DasSamplerBasic dasBasicSampler;
+  private final Spec spec;
+  private final RecentChainData recentChainData;
+  private final SigningRootUtil signingRootUtil;
+  private final BLSSignatureVerifier blsSignatureVerifier;
 
   RecentBlocksFetchService(
       final AsyncRunner asyncRunner,
@@ -54,8 +67,13 @@ public class RecentBlocksFetchService
       final DasSamplerBasic dasBasicSampler,
       final ForwardSync forwardSync,
       final FetchTaskFactory fetchTaskFactory,
+      final Spec spec,
+      final RecentChainData recentChainData,
+      final SigningRootUtil signingRootUtil,
+      final BLSSignatureVerifier blsSignatureVerifier,
       final int maxConcurrentRequests) {
     super(asyncRunner, maxConcurrentRequests);
+    this.asyncRunner = asyncRunner;
     this.forwardSync = forwardSync;
     this.pendingBlockPool = pendingBlockPool;
     this.pendingAttestationsPool = pendingAttestationsPool;
@@ -63,6 +81,10 @@ public class RecentBlocksFetchService
     this.blockBlobSidecarsTrackersPool = blockBlobSidecarsTrackersPool;
     this.dasBasicSampler = dasBasicSampler;
     this.fetchTaskFactory = fetchTaskFactory;
+    this.spec = spec;
+    this.recentChainData = recentChainData;
+    this.signingRootUtil = signingRootUtil;
+    this.blsSignatureVerifier = blsSignatureVerifier;
   }
 
   public static RecentBlocksFetchService create(
@@ -73,7 +95,11 @@ public class RecentBlocksFetchService
       final BlockBlobSidecarsTrackersPool blockBlobSidecarsTrackersPool,
       final DasSamplerBasic dasBasicSampler,
       final ForwardSync forwardSync,
-      final FetchTaskFactory fetchTaskFactory) {
+      final FetchTaskFactory fetchTaskFactory,
+      final Spec spec,
+      final RecentChainData recentChainData,
+      final SigningRootUtil signingRootUtil,
+      final BLSSignatureVerifier blsSignatureVerifier) {
     return new RecentBlocksFetchService(
         asyncRunner,
         pendingBlocksPool,
@@ -83,6 +109,10 @@ public class RecentBlocksFetchService
         dasBasicSampler,
         forwardSync,
         fetchTaskFactory,
+        spec,
+        recentChainData,
+        signingRootUtil,
+        blsSignatureVerifier,
         DEFAULT_MAX_CONCURRENT_BLOCKS_REQUESTS);
   }
 
@@ -146,6 +176,61 @@ public class RecentBlocksFetchService
     blockSubscribers.forEach(s -> s.onBlock(block));
     // After retrieved block has been processed, stop tracking it
     removeTask(task);
+  }
+
+  @Override
+  @SuppressWarnings("FutureReturnValueIgnored")
+  protected void processFetchResult(
+      final FetchBlockTask task, final FetchResult<SignedBeaconBlock> result) {
+    super.processFetchResult(task, result);
+    final Optional<SignedBeaconBlock> signedBeaconBlock = result.getResult();
+    final Optional<BeaconBlock> beaconBlock =
+        signedBeaconBlock.flatMap(SignedBeaconBlock::getBeaconBlock);
+    if (signedBeaconBlock.isPresent() && beaconBlock.isPresent()) {
+      asyncRunner.runAsync(
+          () ->
+              recentChainData
+                  .getBestState()
+                  .map(headState -> headState.thenApply(Optional::of))
+                  .orElseGet(() -> SafeFuture.completedFuture(Optional.empty()))
+                  .thenApply(
+                      maybeHeadState ->
+                          maybeHeadState
+                              .flatMap(
+                                  headState ->
+                                      spec.getValidatorPubKey(
+                                          headState, signedBeaconBlock.get().getProposerIndex()))
+                              .map(
+                                  proposerPublicKey ->
+                                      blsSignatureVerifier.verify(
+                                          proposerPublicKey,
+                                          signingRootUtil.signingRootForSignBlock(
+                                              beaconBlock.get(),
+                                              recentChainData
+                                                  .getForkInfo(
+                                                      spec.computeEpochAtSlot(
+                                                          signedBeaconBlock.get().getSlot()))
+                                                  .orElseThrow()),
+                                          signedBeaconBlock.get().getSignature()))
+                              // default to true to avoid penalising a peer due to our head state
+                              // being out
+                              // of
+                              // date
+                              .orElse(Boolean.TRUE))
+                  .finish(
+                      (validationResult) -> {
+                        if (!validationResult) {
+                          result
+                              .getPeer()
+                              .ifPresent(
+                                  (peer) ->
+                                      peer.adjustReputation(ReputationAdjustment.LARGE_PENALTY));
+                        }
+                      },
+                      (throwable) -> {
+                        // do nothing
+                      }));
+    }
   }
 
   @Override

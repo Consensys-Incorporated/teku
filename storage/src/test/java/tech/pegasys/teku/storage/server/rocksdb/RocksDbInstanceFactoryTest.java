@@ -14,8 +14,10 @@
 package tech.pegasys.teku.storage.server.rocksdb;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory.STORAGE;
 import static tech.pegasys.teku.storage.server.kvstore.schema.KvStoreColumn.asColumnId;
+import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.BYTES_SERIALIZER;
 import static tech.pegasys.teku.storage.server.kvstore.serialization.KvStoreSerializer.UINT64_SERIALIZER;
 
 import java.nio.file.Path;
@@ -44,6 +46,10 @@ class RocksDbInstanceFactoryTest {
       KvStoreColumn.create(1, UINT64_SERIALIZER, UINT64_SERIALIZER);
   private final KvStoreColumn<UInt64, UInt64> secondColumn =
       KvStoreColumn.create(2, UINT64_SERIALIZER, UINT64_SERIALIZER);
+  private final KvStoreColumn<UInt64, Bytes> staticColumn =
+      KvStoreColumn.create(3, UINT64_SERIALIZER, BYTES_SERIALIZER, true);
+  private final KvStoreColumn<UInt64, Bytes> staticColumnWithoutGc =
+      KvStoreColumn.create(4, UINT64_SERIALIZER, BYTES_SERIALIZER, true);
 
   @TempDir Path databaseDir;
 
@@ -87,15 +93,63 @@ class RocksDbInstanceFactoryTest {
     }
   }
 
+  @Test
+  void shouldDisableBlobGarbageCollectionOnlyForRequestedColumns() throws Exception {
+    writeToStaticColumns(Set.of(staticColumnWithoutGc));
+
+    assertThat(PersistedBlobOptions.load(databaseDir, staticColumn))
+        .isEqualTo(new PersistedBlobOptions(true, true));
+    assertThat(PersistedBlobOptions.load(databaseDir, staticColumnWithoutGc))
+        .isEqualTo(new PersistedBlobOptions(true, false));
+  }
+
+  @Test
+  void shouldReenableBlobGarbageCollectionWhenReopenedWithoutTheColumn() throws Exception {
+    writeToStaticColumns(Set.of(staticColumnWithoutGc));
+    writeToStaticColumns(Set.of());
+
+    assertThat(PersistedBlobOptions.load(databaseDir, staticColumnWithoutGc))
+        .isEqualTo(new PersistedBlobOptions(true, true));
+  }
+
+  @Test
+  void shouldRejectColumnsWithoutBlobGarbageCollectionThatAreNotStaticDataOrNotDefined() {
+    assertThatThrownBy(() -> createDatabase(List.of(firstColumn), Set.of(firstColumn)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> createDatabase(List.of(firstColumn), Set.of(staticColumn)))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  private void writeToStaticColumns(
+      final Set<KvStoreColumn<?, ?>> columnsWithoutBlobGarbageCollection) throws Exception {
+    try (final KvStoreAccessor db =
+            createDatabase(
+                List.of(staticColumn, staticColumnWithoutGc), columnsWithoutBlobGarbageCollection);
+        final KvStoreAccessor.KvStoreTransaction transaction = db.startTransaction()) {
+      transaction.put(staticColumn, UInt64.ONE, Bytes.random(200));
+      transaction.put(staticColumnWithoutGc, UInt64.ONE, Bytes.random(200));
+      transaction.commit();
+    }
+  }
+
   private KvStoreAccessor createDatabase(final Collection<KvStoreColumn<?, ?>> columns) {
+    return createDatabase(columns, Set.of());
+  }
+
+  private KvStoreAccessor createDatabase(
+      final Collection<KvStoreColumn<?, ?>> columns,
+      final Set<KvStoreColumn<?, ?>> columnsWithoutBlobGarbageCollection) {
     return RocksDbInstanceFactory.create(
         new StubMetricsSystem(),
         STORAGE,
-        KvStoreConfiguration.v6SingleDefaults().withDatabaseDir(databaseDir),
+        KvStoreConfiguration.v6SingleDefaults()
+            .withDatabaseDir(databaseDir)
+            .withBlobDbEnabled(true),
         columns,
         List.of(),
         List.of(),
-        List.of());
+        List.of(),
+        columnsWithoutBlobGarbageCollection);
   }
 
   private Set<Bytes> existingColumnFamilyIds() throws Exception {

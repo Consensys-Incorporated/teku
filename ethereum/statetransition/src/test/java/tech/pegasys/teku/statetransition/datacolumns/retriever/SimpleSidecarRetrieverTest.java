@@ -51,6 +51,7 @@ import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
+import tech.pegasys.teku.statetransition.datacolumns.retriever.DataColumnReqResp.DasProposerKeyUnavailableException;
 
 /**
  * Known coverage gap: these tests drive the retriever through {@link StubAsyncRunner}, which runs
@@ -409,6 +410,34 @@ public class SimpleSidecarRetrieverTest {
     // the peer failed to respond, so the request must still count against its score
     assertThat(connectedPeer.getSidecarsRequested()).hasValue(2);
     assertThat(connectedPeer.getResponseScore()).isEqualTo(5);
+  }
+
+  @Test
+  void requestShouldRetryWithoutAffectingPeerScoreWhenProposerKeyIsUnavailable() {
+    final TestPeer custodyPeer =
+        new TestPeer(stubAsyncRunner, custodyNodeIds.next(), Duration.ofDays(1));
+    testPeerManager.connectPeer(custodyPeer);
+    final DataColumnSidecar sidecar = createSidecarAndAddToAllPeers(1, custodyPeer);
+    final SafeFuture<DataColumnSidecar> result =
+        simpleSidecarRetriever.retrieve(DataColumnSlotAndIdentifier.fromDataColumn(sidecar));
+
+    advanceTimeGradually(retrieverRound);
+    custodyPeer
+        .getRequests()
+        .getFirst()
+        .response()
+        .completeExceptionally(new DasProposerKeyUnavailableException());
+    final SimpleSidecarRetriever.ConnectedPeer connectedPeer =
+        simpleSidecarRetriever.getConnectedPeers().get(custodyPeer.getNodeId());
+    assertThat(connectedPeer.getSidecarsRequested()).hasValue(1);
+    assertThat(connectedPeer.getResponseScore()).isEqualTo(10);
+    assertThat(result).isNotCompleted();
+
+    advanceTimeGradually(retrieverRound);
+    assertThat(custodyPeer.getRequests()).hasSize(2);
+    custodyPeer.getRequests().getLast().response().complete(sidecar);
+    advanceTimeGradually(Duration.ofMillis(1));
+    assertThat(result).isCompletedWithValue(sidecar);
   }
 
   @Test

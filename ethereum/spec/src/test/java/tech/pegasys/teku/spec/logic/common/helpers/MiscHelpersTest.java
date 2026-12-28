@@ -34,6 +34,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -76,15 +77,15 @@ class MiscHelpersTest {
     assertThat(miscHelpers.computeShuffledIndex(933, 2048, Bytes32.ZERO)).isEqualTo(2047);
   }
 
-  @Test
-  void testListShuffleAndShuffledIndexCompatibility() {
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 2, 255, 256, 257, 3333})
+  void testListShuffleAndShuffledIndexCompatibility(final int indexCount) {
     final SpecConfig specConfig = mock(SpecConfig.class);
     final MiscHelpers miscHelpers = new MiscHelpers(specConfig);
 
     when(specConfig.getShuffleRoundCount()).thenReturn(10);
-    Bytes32 seed = Bytes32.ZERO;
-    int indexCount = 3333;
-    int[] indices = IntStream.range(0, indexCount).toArray();
+    final Bytes32 seed = Bytes32.ZERO;
+    final int[] indices = IntStream.range(0, indexCount).toArray();
 
     miscHelpers.shuffleList(indices, seed);
     assertThat(indices)
