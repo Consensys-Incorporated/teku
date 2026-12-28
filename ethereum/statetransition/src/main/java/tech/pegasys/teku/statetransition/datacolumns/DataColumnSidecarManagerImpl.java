@@ -14,9 +14,12 @@
 package tech.pegasys.teku.statetransition.datacolumns;
 
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
+import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.MetricsHistogram;
 import tech.pegasys.teku.infrastructure.metrics.MetricsHistogram.Timer;
@@ -25,14 +28,22 @@ import tech.pegasys.teku.infrastructure.subscribers.Subscribers;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
+import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
 import tech.pegasys.teku.statetransition.datacolumns.log.gossip.DasGossipLogger;
 import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 
-public class DataColumnSidecarManagerImpl implements DataColumnSidecarManager {
+public class DataColumnSidecarManagerImpl
+    implements DataColumnSidecarManager, ReceivedBlockEventsChannel {
   private static final Logger LOG = LogManager.getLogger();
   private final DataColumnSidecarGossipValidator validator;
+  private final GossipValidationHelper gossipValidationHelper;
+  private final Supplier<BlobKzgCommitmentsProvider> blobKzgCommitmentsProviderSupplier;
+  private final PendingDataColumnSidecarPool pendingSidecars;
+  private final AsyncRunner asyncRunner;
   private final Subscribers<ValidDataColumnSidecarsListener> validDataColumnSidecarsSubscribers =
       Subscribers.create(true);
   private final DasGossipLogger dasGossipLogger;
@@ -40,10 +51,18 @@ public class DataColumnSidecarManagerImpl implements DataColumnSidecarManager {
 
   public DataColumnSidecarManagerImpl(
       final DataColumnSidecarGossipValidator validator,
+      final GossipValidationHelper gossipValidationHelper,
+      final Supplier<BlobKzgCommitmentsProvider> blobKzgCommitmentsProviderSupplier,
+      final PendingDataColumnSidecarPool pendingSidecars,
+      final AsyncRunner asyncRunner,
       final DasGossipLogger dasGossipLogger,
       final MetricsSystem metricsSystem,
       final TimeProvider timeProvider) {
     this.validator = validator;
+    this.gossipValidationHelper = gossipValidationHelper;
+    this.blobKzgCommitmentsProviderSupplier = blobKzgCommitmentsProviderSupplier;
+    this.pendingSidecars = pendingSidecars;
+    this.asyncRunner = asyncRunner;
     this.dasGossipLogger = dasGossipLogger;
     this.histogram =
         new MetricsHistogram(
@@ -58,23 +77,89 @@ public class DataColumnSidecarManagerImpl implements DataColumnSidecarManager {
   public SafeFuture<InternalValidationResult> onDataColumnSidecarGossip(
       final DataColumnSidecar dataColumnSidecar, final Optional<UInt64> arrivalTimestamp) {
     LOG.trace("Received data column sidecar from GOSSIP: {}", dataColumnSidecar);
-    final SafeFuture<InternalValidationResult> validation;
+    return validate(dataColumnSidecar)
+        .thenCompose(
+            result ->
+                result.isSaveForFuture() && canWaitForBlock(dataColumnSidecar)
+                    ? waitForBlock(dataColumnSidecar)
+                    : SafeFuture.completedFuture(result))
+        .thenPeek(
+            res -> {
+              dasGossipLogger.onReceive(dataColumnSidecar, res);
+              if (res.isAccept()) {
+                validDataColumnSidecarsSubscribers.forEach(
+                    listener -> listener.onNewValidSidecar(dataColumnSidecar, RemoteOrigin.GOSSIP));
+              }
+            });
+  }
+
+  private SafeFuture<InternalValidationResult> validate(final DataColumnSidecar dataColumnSidecar) {
     try (Timer ignored = histogram.startTimer()) {
-      validation = validator.validate(dataColumnSidecar);
+      return validator.validate(dataColumnSidecar);
     } catch (final Throwable t) {
       LOG.error(
           "Failed to validate data column sidecar {}", dataColumnSidecar::toLogString, () -> t);
       return SafeFuture.completedFuture(InternalValidationResult.reject("error"));
     }
+  }
 
-    return validation.thenPeek(
-        res -> {
-          dasGossipLogger.onReceive(dataColumnSidecar, res);
-          if (res.isAccept()) {
-            validDataColumnSidecarsSubscribers.forEach(
-                listener -> listener.onNewValidSidecar(dataColumnSidecar, RemoteOrigin.GOSSIP));
-          }
-        });
+  private boolean canWaitForBlock(final DataColumnSidecar dataColumnSidecar) {
+    final UInt64 slot = dataColumnSidecar.getSlot();
+    final UInt64 currentSlot = gossipValidationHelper.getMaxCurrentSlot();
+    // Before Gloas, sidecars have the block's header and don't need the block
+    return dataColumnSidecar.getMaybeSignedBlockHeader().isEmpty()
+        && slot.isGreaterThanOrEqualTo(currentSlot.minusMinZero(1))
+        && slot.isLessThanOrEqualTo(currentSlot.plus(1));
+  }
+
+  private SafeFuture<InternalValidationResult> waitForBlock(
+      final DataColumnSidecar dataColumnSidecar) {
+    return validator
+        .validateBeforeBlockImport(dataColumnSidecar)
+        .thenCompose(
+            result ->
+                switch (result.code()) {
+                  case ACCEPT ->
+                      onceReleased(
+                          dataColumnSidecar, pendingSidecars.addVerified(dataColumnSidecar));
+                  case SAVE_FOR_FUTURE ->
+                      onceReleased(
+                          dataColumnSidecar, pendingSidecars.addUnverified(dataColumnSidecar));
+                  case IGNORE, REJECT -> SafeFuture.completedFuture(result);
+                });
+  }
+
+  private SafeFuture<InternalValidationResult> onceReleased(
+      final DataColumnSidecar dataColumnSidecar,
+      final SafeFuture<PendingDataColumnSidecarPool.Outcome> released) {
+    final Bytes32 blockRoot = dataColumnSidecar.getBeaconBlockRoot();
+    if (gossipValidationHelper.isBlockAvailable(blockRoot)) {
+      pendingSidecars.releaseForImportedBlock(blockRoot);
+    } else if (blobKzgCommitmentsProviderSupplier.get().getBlockSlot(blockRoot).isPresent()) {
+      pendingSidecars.releaseForValidatedBlock(blockRoot);
+    }
+
+    return released.thenCompose(
+        outcome ->
+            switch (outcome) {
+              case BLOCK_VALIDATED -> asyncRunner.runAsync(() -> waitForBlock(dataColumnSidecar));
+              case BLOCK_IMPORTED, EXPIRED ->
+                  asyncRunner.runAsync(() -> validate(dataColumnSidecar));
+              case EVICTED ->
+                  SafeFuture.completedFuture(
+                      InternalValidationResult.ignore("Too many data column sidecars are waiting"));
+            });
+  }
+
+  @Override
+  public void onBlockValidated(final SignedBeaconBlock block) {
+    blobKzgCommitmentsProviderSupplier.get().onNewBlock(block);
+    pendingSidecars.releaseForValidatedBlock(block.getRoot());
+  }
+
+  @Override
+  public void onBlockImported(final SignedBeaconBlock block, final boolean executionOptimistic) {
+    pendingSidecars.releaseForImportedBlock(block.getRoot());
   }
 
   @Override

@@ -199,6 +199,7 @@ import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarManagerImp
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarRecoveringCustody;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarRecoveringCustodyImpl;
 import tech.pegasys.teku.statetransition.datacolumns.MinCustodyPeriodSlotCalculator;
+import tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool;
 import tech.pegasys.teku.statetransition.datacolumns.db.DataColumnSidecarDB;
 import tech.pegasys.teku.statetransition.datacolumns.db.DataColumnSidecarDbAccessor;
 import tech.pegasys.teku.statetransition.datacolumns.log.gossip.DasGossipBatchLogger;
@@ -353,6 +354,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
   private final EphemerySlotValidationService ephemerySlotValidationService;
 
   protected static final String KEY_VALUE_STORE_SUBDIRECTORY = "kvstore";
+
+  private static final long MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES = 256L * 1024 * 1024;
 
   protected volatile BeaconChainConfiguration beaconConfig;
   protected volatile Spec spec;
@@ -1013,9 +1016,22 @@ public class BeaconChainController extends Service implements BeaconChainControl
               () -> blobKzgCommitmentsProvider,
               metricsSystem,
               timeProvider);
-      dataColumnSidecarManager =
+      final PendingDataColumnSidecarPool pendingDataColumnSidecars =
+          new PendingDataColumnSidecarPool(MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES);
+      final DataColumnSidecarManagerImpl dataColumnSidecarManagerImpl =
           new DataColumnSidecarManagerImpl(
-              dataColumnSidecarGossipValidator, dasGossipLogger, metricsSystem, timeProvider);
+              dataColumnSidecarGossipValidator,
+              gossipValidationHelper,
+              () -> blobKzgCommitmentsProvider,
+              pendingDataColumnSidecars,
+              dasAsyncRunner,
+              dasGossipLogger,
+              metricsSystem,
+              timeProvider);
+      eventChannels
+          .subscribe(SlotEventsChannel.class, pendingDataColumnSidecars)
+          .subscribe(ReceivedBlockEventsChannel.class, dataColumnSidecarManagerImpl);
+      dataColumnSidecarManager = dataColumnSidecarManagerImpl;
     } else {
       dataColumnSidecarManager = DataColumnSidecarManager.NOOP;
     }

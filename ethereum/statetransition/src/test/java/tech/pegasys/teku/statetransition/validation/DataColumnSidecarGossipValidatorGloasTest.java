@@ -148,6 +148,45 @@ public class DataColumnSidecarGossipValidatorGloasTest
   }
 
   @Test
+  void validateBeforeBlockImport_shouldAcceptMatchingSidecarWithoutTrackingIt() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.of(slot));
+
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+    assertThat(dataColumnSidecarGossipValidator.getReceivedValidDataColumnSidecarInfoSet())
+        .isEmpty();
+  }
+
+  @Test
+  void validateBeforeBlockImport_shouldSaveForFutureWhenBlockIsNotReceived() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.empty());
+
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValue(SAVE_FOR_FUTURE);
+  }
+
+  @Test
+  void validateBeforeBlockImport_shouldRejectWhenSlotDoesNotMatchBlock() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot))
+        .thenReturn(Optional.of(slot.plus(1)));
+
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isReject);
+  }
+
+  @Test
+  void validateBeforeBlockImport_shouldRejectWhenCommitmentsDoNotMatchBlock() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.of(slot));
+    when(blobKzgCommitmentsProvider.getBlobKzgCommitments(dataColumnSidecar))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                Optional.of(createCommitments(dataColumnSidecar.getColumn().size() - 1))));
+
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValue(reject("Invalid DataColumnSidecar"));
+  }
+
+  @Test
   void shouldIgnoreWhenIsNotFirstValidForGloasTrackingKey() {
     // First validation - should accept and add tracking key to the set
     SafeFutureAssert.assertThatSafeFuture(

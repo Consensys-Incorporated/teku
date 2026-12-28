@@ -1,0 +1,224 @@
+/*
+ * Copyright (c) 2026 Consensys Incorporated. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+
+package tech.pegasys.teku.statetransition.datacolumns;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
+import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.SAVE_FOR_FUTURE;
+
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.async.SyncAsyncRunner;
+import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
+import tech.pegasys.teku.statetransition.datacolumns.log.gossip.DasGossipLogger;
+import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
+import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
+
+class DataColumnSidecarManagerImplTest {
+  private static final UInt64 SLOT = UInt64.valueOf(10);
+  private static final InternalValidationResult REJECT = InternalValidationResult.reject("bad");
+
+  private final Spec spec = TestSpecFactory.createMinimalGloas();
+  private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+  private final SignedBeaconBlock block =
+      dataStructureUtil.randomSignedBeaconBlockWithCommitments(SLOT, 1);
+  private final DataColumnSidecar sidecar = sidecar(SLOT);
+
+  private final DataColumnSidecarGossipValidator validator =
+      mock(DataColumnSidecarGossipValidator.class);
+  private final GossipValidationHelper gossipValidationHelper = mock(GossipValidationHelper.class);
+  private final BlobKzgCommitmentsProvider blobKzgCommitmentsProvider =
+      mock(BlobKzgCommitmentsProvider.class);
+  private final DasGossipLogger dasGossipLogger = mock(DasGossipLogger.class);
+  private final ValidDataColumnSidecarsListener listener =
+      mock(ValidDataColumnSidecarsListener.class);
+  private PendingDataColumnSidecarPool pendingSidecars =
+      new PendingDataColumnSidecarPool(Long.MAX_VALUE);
+  private DataColumnSidecarManagerImpl manager;
+
+  @BeforeEach
+  void setUp() {
+    when(gossipValidationHelper.getMaxCurrentSlot()).thenReturn(SLOT);
+    when(blobKzgCommitmentsProvider.getBlockSlot(any())).thenReturn(Optional.empty());
+    whenValidated(SAVE_FOR_FUTURE);
+    whenValidatedBeforeImport(SAVE_FOR_FUTURE);
+    createManager();
+  }
+
+  @Test
+  void shouldNotWaitWhenResultIsFinal() {
+    whenValidated(ACCEPT);
+
+    assertThat(receive(sidecar)).isCompletedWithValue(ACCEPT);
+    verify(validator, never()).validateBeforeBlockImport(any());
+    verify(listener).onNewValidSidecar(sidecar, RemoteOrigin.GOSSIP);
+  }
+
+  @Test
+  void shouldAcceptOnceBlockIsImported() {
+    final SafeFuture<InternalValidationResult> result = receive(sidecar);
+
+    whenValidatedBeforeImport(ACCEPT);
+    manager.onBlockValidated(block);
+    assertThat(result).isNotDone();
+    verifyNoInteractions(listener, dasGossipLogger);
+
+    whenValidated(ACCEPT);
+    manager.onBlockImported(block, false);
+    assertThat(result).isCompletedWithValue(ACCEPT);
+    verify(listener).onNewValidSidecar(sidecar, RemoteOrigin.GOSSIP);
+    verify(dasGossipLogger).onReceive(sidecar, ACCEPT);
+  }
+
+  @Test
+  void shouldMakeBlockAvailableBeforeReleasingItsSidecars() {
+    final SafeFuture<InternalValidationResult> result = receive(sidecar);
+    when(validator.validateBeforeBlockImport(sidecar))
+        .thenAnswer(
+            __ -> {
+              verify(blobKzgCommitmentsProvider).onNewBlock(block);
+              return SafeFuture.completedFuture(REJECT);
+            });
+
+    manager.onBlockValidated(block);
+    assertThat(result).isCompletedWithValue(REJECT);
+  }
+
+  @Test
+  void shouldRejectBeforeImportWhenSidecarDoesNotMatchBlock() {
+    whenValidatedBeforeImport(REJECT);
+
+    assertThat(receive(sidecar)).isCompletedWithValue(REJECT);
+    verifyNoInteractions(listener);
+  }
+
+  @Test
+  void shouldNotMissBlockValidatedWhileAddingSidecar() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(block.getRoot())).thenReturn(Optional.of(SLOT));
+    when(validator.validateBeforeBlockImport(sidecar))
+        .thenReturn(SafeFuture.completedFuture(SAVE_FOR_FUTURE))
+        .thenReturn(SafeFuture.completedFuture(REJECT));
+
+    assertThat(receive(sidecar)).isCompletedWithValue(REJECT);
+  }
+
+  @Test
+  void shouldNotMissBlockImportedWhileAddingSidecar() {
+    when(gossipValidationHelper.isBlockAvailable(block.getRoot())).thenReturn(true);
+    whenValidatedBeforeImport(ACCEPT);
+    when(validator.validate(sidecar))
+        .thenReturn(SafeFuture.completedFuture(SAVE_FOR_FUTURE))
+        .thenReturn(SafeFuture.completedFuture(ACCEPT));
+
+    assertThat(receive(sidecar)).isCompletedWithValue(ACCEPT);
+  }
+
+  @Test
+  void shouldValidateOneLastTimeWhenExpired() {
+    final SafeFuture<InternalValidationResult> result = receive(sidecar);
+    whenValidated(REJECT);
+
+    pendingSidecars.onSlot(SLOT.plus(1));
+    assertThat(result).isNotDone();
+    pendingSidecars.onSlot(SLOT.plus(2));
+    assertThat(result).isCompletedWithValue(REJECT);
+  }
+
+  @Test
+  void shouldNotWaitAgainWhenBlockIsStillMissingAtExpiry() {
+    final SafeFuture<InternalValidationResult> result = receive(sidecar);
+
+    pendingSidecars.onSlot(SLOT.plus(2));
+    assertThat(result).isCompletedWithValue(SAVE_FOR_FUTURE);
+    verify(validator, times(2)).validate(sidecar);
+  }
+
+  @Test
+  void shouldIgnoreWhenEvicted() {
+    pendingSidecars = new PendingDataColumnSidecarPool(1);
+    createManager();
+
+    assertThat(receive(sidecar)).isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+    verify(validator, times(1)).validate(sidecar);
+  }
+
+  @Test
+  void shouldOnlyWaitForBlocksFromPreviousToNextSlot() {
+    assertThat(receive(sidecar(SLOT.minus(2)))).isCompletedWithValue(SAVE_FOR_FUTURE);
+    assertThat(receive(sidecar(SLOT.minus(1)))).isNotDone();
+    assertThat(receive(sidecar(SLOT.plus(1)))).isNotDone();
+    assertThat(receive(sidecar(SLOT.plus(2)))).isCompletedWithValue(SAVE_FOR_FUTURE);
+  }
+
+  @Test
+  void shouldNotWaitForBlockBeforeGloas() {
+    final DataColumnSidecar fuluSidecar =
+        new DataStructureUtil(TestSpecFactory.createMinimalFulu()).randomDataColumnSidecar();
+    when(gossipValidationHelper.getMaxCurrentSlot()).thenReturn(fuluSidecar.getSlot());
+
+    assertThat(receive(fuluSidecar)).isCompletedWithValue(SAVE_FOR_FUTURE);
+    verify(validator, never()).validateBeforeBlockImport(any());
+  }
+
+  private void createManager() {
+    manager =
+        new DataColumnSidecarManagerImpl(
+            validator,
+            gossipValidationHelper,
+            () -> blobKzgCommitmentsProvider,
+            pendingSidecars,
+            SyncAsyncRunner.SYNC_RUNNER,
+            dasGossipLogger,
+            new StubMetricsSystem(),
+            StubTimeProvider.withTimeInMillis(0));
+    manager.subscribeToValidDataColumnSidecars(listener);
+  }
+
+  private SafeFuture<InternalValidationResult> receive(final DataColumnSidecar sidecar) {
+    return manager.onDataColumnSidecarGossip(sidecar, Optional.empty());
+  }
+
+  private void whenValidated(final InternalValidationResult result) {
+    when(validator.validate(any())).thenReturn(SafeFuture.completedFuture(result));
+  }
+
+  private void whenValidatedBeforeImport(final InternalValidationResult result) {
+    when(validator.validateBeforeBlockImport(any())).thenReturn(SafeFuture.completedFuture(result));
+  }
+
+  private DataColumnSidecar sidecar(final UInt64 slot) {
+    return dataStructureUtil.new RandomDataColumnSidecarBuilder()
+        .slot(slot)
+        .beaconBlockRoot(block.getRoot())
+        .build();
+  }
+}
