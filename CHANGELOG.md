@@ -9,6 +9,7 @@
 ### Breaking Changes
 
 ### Additions and Improvements
+- `POST /eth/v1/beacon/pool/attester_slashings` and `POST /eth/v2/beacon/pool/attester_slashings` reject attester slashings with 400 from the network's `ATTESTER_SLASHINGS_DISABLED_EPOCH` (EIP-8560).
 
 ### Bug Fixes
 - Fixed `POST /eth/v2/beacon/pool/attester_slashings` returning 500 for Gloas and Heze attester slashings.
