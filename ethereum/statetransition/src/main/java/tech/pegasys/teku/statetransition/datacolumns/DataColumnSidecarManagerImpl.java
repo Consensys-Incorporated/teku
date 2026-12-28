@@ -14,6 +14,7 @@
 package tech.pegasys.teku.statetransition.datacolumns;
 
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -81,7 +82,7 @@ public class DataColumnSidecarManagerImpl
   public SafeFuture<InternalValidationResult> onDataColumnSidecarGossip(
       final DataColumnSidecar dataColumnSidecar, final Optional<UInt64> arrivalTimestamp) {
     LOG.trace("Received data column sidecar from GOSSIP: {}", dataColumnSidecar);
-    return validate(dataColumnSidecar)
+    return validate(validator::validate, dataColumnSidecar)
         .thenCompose(
             result ->
                 result.isSaveForFuture() && canWaitForBlock(dataColumnSidecar)
@@ -97,9 +98,11 @@ public class DataColumnSidecarManagerImpl
             });
   }
 
-  private SafeFuture<InternalValidationResult> validate(final DataColumnSidecar dataColumnSidecar) {
+  private SafeFuture<InternalValidationResult> validate(
+      final Function<DataColumnSidecar, SafeFuture<InternalValidationResult>> validation,
+      final DataColumnSidecar dataColumnSidecar) {
     try (Timer ignored = histogram.startTimer()) {
-      return validator.validate(dataColumnSidecar);
+      return validation.apply(dataColumnSidecar);
     } catch (final Throwable t) {
       LOG.error(
           "Failed to validate data column sidecar {}", dataColumnSidecar::toLogString, () -> t);
@@ -155,7 +158,7 @@ public class DataColumnSidecarManagerImpl
             switch (outcome) {
               case BLOCK_VALIDATED -> asyncRunner.runAsync(() -> waitForBlock(dataColumnSidecar));
               case BLOCK_IMPORTED, EXPIRED ->
-                  asyncRunner.runAsync(() -> validate(dataColumnSidecar));
+                  asyncRunner.runAsync(() -> validate(validator::revalidate, dataColumnSidecar));
               case EVICTED ->
                   SafeFuture.completedFuture(
                       InternalValidationResult.ignore("Too many data column sidecars are waiting"));

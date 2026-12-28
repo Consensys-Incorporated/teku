@@ -17,7 +17,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -135,9 +134,7 @@ class DataColumnSidecarManagerImplTest {
   void shouldNotMissBlockImportedWhileAddingSidecar() {
     when(gossipValidationHelper.isBlockAvailable(block.getRoot())).thenReturn(true);
     whenValidatedBeforeImport(ACCEPT);
-    when(validator.validate(sidecar))
-        .thenReturn(SafeFuture.completedFuture(SAVE_FOR_FUTURE))
-        .thenReturn(SafeFuture.completedFuture(ACCEPT));
+    when(validator.revalidate(sidecar)).thenReturn(SafeFuture.completedFuture(ACCEPT));
 
     assertThat(receive(sidecar)).isCompletedWithValue(ACCEPT);
   }
@@ -159,7 +156,8 @@ class DataColumnSidecarManagerImplTest {
 
     pendingSidecars.onSlot(SLOT.plus(2));
     assertThat(result).isCompletedWithValue(SAVE_FOR_FUTURE);
-    verify(validator, times(2)).validate(sidecar);
+    verify(validator).validate(sidecar);
+    verify(validator).revalidate(sidecar);
   }
 
   @Test
@@ -168,7 +166,7 @@ class DataColumnSidecarManagerImplTest {
     createManager();
 
     assertThat(receive(sidecar)).isCompletedWithValueMatching(InternalValidationResult::isIgnore);
-    verify(validator, times(1)).validate(sidecar);
+    verify(validator, never()).revalidate(any());
   }
 
   @Test
@@ -235,6 +233,7 @@ class DataColumnSidecarManagerImplTest {
 
   private void whenValidated(final InternalValidationResult result) {
     when(validator.validate(any())).thenReturn(SafeFuture.completedFuture(result));
+    when(validator.revalidate(any())).thenReturn(SafeFuture.completedFuture(result));
   }
 
   private void whenValidatedBeforeImport(final InternalValidationResult result) {

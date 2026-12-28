@@ -23,6 +23,7 @@ import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.SAVE_FOR_FUTURE;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.reject;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -156,6 +157,23 @@ public class DataColumnSidecarGossipValidatorGloasTest
         .isCompletedWithValueMatching(InternalValidationResult::isAccept);
     assertThat(dataColumnSidecarGossipValidator.getReceivedValidDataColumnSidecarInfoSet())
         .isEmpty();
+  }
+
+  @Test
+  void shouldCountSidecarOnceWhenItWaitsForItsBlock() {
+    when(gossipValidationHelper.isBlockAvailable(beaconBlockRoot)).thenReturn(false);
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.empty());
+    assertThat(dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
+        .isCompletedWithValue(SAVE_FOR_FUTURE);
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValue(SAVE_FOR_FUTURE);
+
+    when(gossipValidationHelper.isBlockAvailable(beaconBlockRoot)).thenReturn(true);
+    assertThat(dataColumnSidecarGossipValidator.revalidate(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+
+    assertValidationMetrics(
+        Map.of(ValidationResultCode.ACCEPT, 1, ValidationResultCode.SAVE_FOR_FUTURE, 0));
   }
 
   @Test

@@ -224,8 +224,12 @@ public class DataColumnSidecarGossipValidator {
   }
 
   public SafeFuture<InternalValidationResult> validate(final DataColumnSidecar dataColumnSidecar) {
-
     totalDataColumnSidecarsProcessingRequestsCounter.inc();
+    return revalidate(dataColumnSidecar);
+  }
+
+  public SafeFuture<InternalValidationResult> revalidate(
+      final DataColumnSidecar dataColumnSidecar) {
     final DataColumnSidecarUtil dataColumnSidecarUtil =
         spec.getDataColumnSidecarUtil(dataColumnSidecar.getSlot());
 
@@ -301,7 +305,7 @@ public class DataColumnSidecarGossipValidator {
     if (!dataColumnSidecarUtil.isBlockParentSeen(
         dataColumnSidecar, gossipValidationHelper::isBlockAvailable)) {
       LOG.trace(
-          "Data column sidecar's referenced parent block block has not been seen. Saving for future processing");
+          "Data column sidecar's referenced parent block has not been seen. It will be dropped.");
       return completedFuture(SAVE_FOR_FUTURE);
     }
 
@@ -324,7 +328,7 @@ public class DataColumnSidecarGossipValidator {
     if (!dataColumnSidecarUtil.isBlockSeen(
         dataColumnSidecar, gossipValidationHelper::isBlockAvailable)) {
       LOG.trace(
-          "Data column sidecar's referenced block has not been seen via a valid signed execution payload bid. Saving for future processing");
+          "Data column sidecar's referenced block has not been seen via a valid signed execution payload bid");
       return completedFuture(SAVE_FOR_FUTURE);
     }
 
@@ -430,7 +434,7 @@ public class DataColumnSidecarGossipValidator {
         dataColumnSidecarUtil.validateBlockSlot(
             dataColumnSidecar, blobKzgCommitmentsProviderSupplier.get()::getBlockSlot);
     if (maybeBlockSlotError.isPresent()) {
-      return completedFuture(toInternalValidationResult(maybeBlockSlotError.get()));
+      return completedFuture(toResultBeforeBlockImport(maybeBlockSlotError.get()));
     }
     return verifyKzgProofsWithMetrics(dataColumnSidecarUtil, dataColumnSidecar)
         .thenPeek(
@@ -442,8 +446,15 @@ public class DataColumnSidecarGossipValidator {
         .thenApply(
             maybeError ->
                 maybeError
-                    .map(this::toInternalValidationResult)
+                    .map(this::toResultBeforeBlockImport)
                     .orElse(InternalValidationResult.ACCEPT));
+  }
+
+  private InternalValidationResult toResultBeforeBlockImport(
+      final DataColumnSidecarValidationError error) {
+    return error instanceof DataColumnSidecarValidationError.BadTiming
+        ? SAVE_FOR_FUTURE
+        : toInternalValidationResult(error);
   }
 
   private SafeFuture<Optional<DataColumnSidecarValidationError>> verifyKzgProofsWithMetrics(
