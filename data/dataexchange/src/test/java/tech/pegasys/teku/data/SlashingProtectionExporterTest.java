@@ -68,6 +68,21 @@ public class SlashingProtectionExporterTest {
   }
 
   @Test
+  public void shouldOnlyExportSlashingProtectionRecords(@TempDir final Path tempDir)
+      throws IOException, URISyntaxException {
+    usingResourceFile("slashProtection.yml", tempDir);
+    // On a PQ network, the validator client keeps the XMSS keys' leaf counters beside the records
+    Files.writeString(
+        tempDir.resolve("ab".repeat(40) + ".xmss-leaf-counter"), "next_leaf_index: 3\n");
+    Files.createFile(tempDir.resolve("xmss-leaf-counters.lock"));
+
+    final SlashingProtectionExporter exporter = new SlashingProtectionExporter(tempDir);
+
+    assertThat(exporter.initialise(log::add)).isEmpty();
+    assertThat(log).containsExactly("Exporting " + pubkey);
+  }
+
+  @Test
   public void shouldReadSlashingProtectionFile_withGenesisValidatorsRoot(
       @TempDir final Path tempDir) throws IOException, URISyntaxException {
     final SlashingProtectionExporter exporter = new SlashingProtectionExporter(tempDir);

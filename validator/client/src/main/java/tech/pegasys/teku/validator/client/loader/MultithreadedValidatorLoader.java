@@ -143,7 +143,7 @@ public class MultithreadedValidatorLoader {
         addedValidators.forEach(ownedValidators::addValidator);
       }
 
-      pqKeyFactory.ifPresent(PqKeyFactory::logXmssKeySources);
+      pqKeyFactory.ifPresent(PqKeyFactory::logXmssKeySummary);
       STATUS_LOG.validatorsInitialised(
           addedValidators.stream()
               .map(validator -> validator.getPublicKey().toAbbreviatedString())

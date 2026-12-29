@@ -23,9 +23,11 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -39,6 +41,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.MutableBytes;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tech.pegasys.infrastructure.logging.LogCaptor;
@@ -47,6 +51,7 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.io.SyncDataAccessor;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -60,6 +65,7 @@ import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
 import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
 import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.spec.signatures.xmss.XmssLeafCounters;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafLimit;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.xmss.Vrf;
@@ -83,6 +89,93 @@ class PqKeyFactoryTest {
   @TempDir Path cacheDir;
   @TempDir Path publishedDir;
 
+  private static final UInt64 GENESIS_TIME = UInt64.valueOf(1_000);
+  // A new network's keys load before its genesis
+  private final StubTimeProvider timeProvider =
+      StubTimeProvider.withTimeInSeconds(GENESIS_TIME.minus(1));
+  // A node's leaf counters. A test's factories share them.
+  private LocalXmssLeafCounters leafCounters;
+
+  @BeforeEach
+  void openLeafCounters() {
+    leafCounters =
+        new LocalXmssLeafCounters(
+            SyncDataAccessor.create(slashingProtectionDir),
+            slashingProtectionDir,
+            new XmssLeafLimit(spec, timeProvider, () -> SafeFuture.completedFuture(GENESIS_TIME)));
+  }
+
+  @AfterEach
+  void closeLeafCounters() throws IOException {
+    leafCounters.close();
+  }
+
+  @Test
+  void aNewKeySignsFromLeafOne() {
+    when(slashingProtector.maySignAttestation(any(), any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(true));
+    final PqValidatorKeys keys = factory(PUBLISHED_RANGES).create(blsPublicKey, seeds);
+
+    timeProvider.advanceTimeBySeconds(1);
+
+    assertThat(safeJoin(signAttestation(keys)).getLeafIndex()).isEqualTo(UInt64.ONE);
+    assertThat(leafCounterFile(keys)).hasContent("next_leaf_index: 2");
+  }
+
+  @Test
+  void aKeyThatLostItsLeafCounterSignsPastEveryLeafItCanHaveUsed() {
+    when(slashingProtector.maySignAttestation(any(), any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(true));
+    timeProvider.advanceTimeBySeconds(1);
+
+    try (LogCaptor logCaptor = LogCaptor.forClass(PqKeyFactory.class)) {
+      final PqKeyFactory factory = factory(PUBLISHED_RANGES);
+      final PqValidatorKeys keys = factory.create(blsPublicKey, seeds);
+      factory.logXmssKeySummary();
+      logCaptor.assertInfoLog(
+          "1 of these leanXMSS keys have no leaf counter, so they are new or have lost it. They"
+              + " start past every leaf they can have used by now");
+
+      timeProvider.advanceTimeBySeconds(spec.getGenesisSpecConfig().getSecondsPerSlot());
+
+      assertThat(safeJoin(signAttestation(keys)).getLeafIndex()).isGreaterThan(UInt64.valueOf(64));
+    }
+  }
+
+  @Test
+  void neverReplacesALeafCounterItCannotRead() throws Exception {
+    when(slashingProtector.maySignAttestation(any(), any(), any(), any()))
+        .thenReturn(SafeFuture.completedFuture(true));
+    final PqKeyFactory factory = factory(PUBLISHED_RANGES);
+    final Path counter = leafCounterFile(factory.create(blsPublicKey, seeds));
+    Files.writeString(counter, "damaged");
+    timeProvider.advanceTimeBySeconds(1);
+
+    try (LogCaptor logCaptor = LogCaptor.forClass(PqKeyFactory.class)) {
+      final PqValidatorKeys keys = factory.create(blsPublicKey, seeds);
+
+      assertThatSafeFuture(signAttestation(keys))
+          .isCompletedExceptionallyWith(IllegalArgumentException.class);
+      assertThat(counter).hasContent("damaged");
+      assertThat(logCaptor.getErrorLogs())
+          .singleElement()
+          .asString()
+          .contains("Unable to read the leaf counter of XMSS key");
+    }
+  }
+
+  private SafeFuture<XmssSignature> signAttestation(final PqValidatorKeys keys) {
+    return keys.xmssSigner()
+        .signAttestationData(
+            dataStructureUtil.randomAttestationData(UInt64.ONE),
+            dataStructureUtil.randomForkInfo());
+  }
+
+  private Path leafCounterFile(final PqValidatorKeys keys) {
+    return slashingProtectionDir.resolve(
+        keys.xmssSigner().getPublicKey().toBytes().toUnprefixedHexString() + ".xmss-leaf-counter");
+  }
+
   @Test
   void givesKeysWhosePublicValuesGenesisRegistersAndThatSign() {
     when(slashingProtector.maySignAttestation(any(), any(), any(), any()))
@@ -98,6 +191,7 @@ class PqKeyFactoryTest {
 
     final AttestationData data = dataStructureUtil.randomAttestationData(UInt64.ONE);
     final ForkInfo forkInfo = dataStructureUtil.randomForkInfo();
+    timeProvider.advanceTimeBySeconds(1);
     final XmssSignature signature = safeJoin(keys.xmssSigner().signAttestationData(data, forkInfo));
     // Leaf 0 belongs to the key's registration
     assertThat(signature.getLeafIndex()).isEqualTo(UInt64.ONE);
@@ -160,6 +254,7 @@ class PqKeyFactoryTest {
 
     final AttestationData data = dataStructureUtil.randomAttestationData(UInt64.ONE);
     final ForkInfo forkInfo = dataStructureUtil.randomForkInfo();
+    timeProvider.advanceTimeBySeconds(1);
     final XmssSignature signature =
         safeJoin(other.xmssSigner().signAttestationData(data, forkInfo));
     // The first of the key's leaves belongs to its registration
@@ -329,11 +424,12 @@ class PqKeyFactoryTest {
     factory.create(dataStructureUtil.randomPublicKey(), seeds);
 
     try (LogCaptor logCaptor = LogCaptor.forClass(PqKeyFactory.class)) {
-      factory.logXmssKeySources();
+      factory.logXmssKeySummary();
 
       logCaptor.assertInfoLog(
           "leanXMSS keys loaded so far: 2 from the local cache, 1 from the published caches, 1"
               + " built from their seeds");
+      assertThat(logCaptor.getErrorLogs()).isEmpty();
     }
   }
 
@@ -435,8 +531,7 @@ class PqKeyFactoryTest {
     return new PqKeyFactory(
         spec,
         slashingProtector,
-        new LocalXmssLeafCounters(
-            SyncDataAccessor.create(slashingProtectionDir), slashingProtectionDir),
+        leafCounters,
         cacheDir,
         SYNC_RUNNER,
         publishedCaches,
@@ -445,14 +540,7 @@ class PqKeyFactoryTest {
   }
 
   private PqKeyFactory factory(final PqKeyRanges ranges) {
-    return new PqKeyFactory(
-        spec,
-        slashingProtector,
-        new LocalXmssLeafCounters(
-            SyncDataAccessor.create(slashingProtectionDir), slashingProtectionDir),
-        cacheDir,
-        SYNC_RUNNER,
-        ranges);
+    return new PqKeyFactory(spec, slashingProtector, leafCounters, cacheDir, SYNC_RUNNER, ranges);
   }
 
   private Path cacheFile() {

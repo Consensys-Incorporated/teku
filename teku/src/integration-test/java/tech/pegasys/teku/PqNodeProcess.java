@@ -173,6 +173,15 @@ class PqNodeProcess {
     process = null;
   }
 
+  /** Waits for a node that refuses to start. */
+  boolean exits(final long timeout, final TimeUnit unit) throws InterruptedException {
+    return process.waitFor(timeout, unit);
+  }
+
+  Path validatorDataPath() {
+    return dataPath.resolve("data").resolve("validator");
+  }
+
   /** The base URL of this node's Beacon API, for another node to checkpoint sync from. */
   String restApiUrl() {
     return "http://127.0.0.1:" + restApiPort;
@@ -226,8 +235,7 @@ class PqNodeProcess {
 
   /** Each owned validator's next XMSS leaf, by its counter file. */
   Map<Path, Long> leafCounters() throws IOException {
-    final Path slashingProtection =
-        dataPath.resolve("data").resolve("validator").resolve("slashprotection");
+    final Path slashingProtection = validatorDataPath().resolve("slashprotection");
     try (Stream<Path> files = Files.list(slashingProtection)) {
       return files
           .filter(file -> file.getFileName().toString().endsWith(LEAF_COUNTER_SUFFIX))

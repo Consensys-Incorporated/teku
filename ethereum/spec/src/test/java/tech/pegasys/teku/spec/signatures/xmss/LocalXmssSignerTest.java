@@ -37,6 +37,7 @@ import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.io.SyncDataAccessor;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -73,6 +74,7 @@ class LocalXmssSignerTest {
   private static ExecutionPayloadEnvelope envelope1;
 
   private final List<XmssSigningKey> signingKeys = new ArrayList<>();
+  private Optional<LocalXmssLeafCounters> leafCounters = Optional.empty();
 
   @TempDir Path dir;
 
@@ -87,8 +89,16 @@ class LocalXmssSignerTest {
   }
 
   @AfterEach
-  void closeKeys() {
+  void closeKeys() throws IOException {
     signingKeys.forEach(XmssSigningKey::close);
+    closeLeafCounters();
+  }
+
+  private void closeLeafCounters() throws IOException {
+    if (leafCounters.isPresent()) {
+      leafCounters.get().close();
+      leafCounters = Optional.empty();
+    }
   }
 
   @Test
@@ -137,7 +147,7 @@ class LocalXmssSignerTest {
   }
 
   @Test
-  void signsAPayloadAttestationMessageThatVerifies() {
+  void signsAPayloadAttestationMessageThatVerifies() throws Exception {
     final BeaconState state = block1.getState();
     final PayloadAttestationData data =
         schemaDefinitions()
@@ -155,7 +165,7 @@ class LocalXmssSignerTest {
   }
 
   @Test
-  void signsProposerPreferencesThatVerify() {
+  void signsProposerPreferencesThatVerify() throws Exception {
     final BeaconState state = block1.getState();
     final ProposerPreferences preferences =
         schemaDefinitions()
@@ -183,7 +193,7 @@ class LocalXmssSignerTest {
   }
 
   @Test
-  void signsASelfBuiltEnvelopeThatVerifies() {
+  void signsASelfBuiltEnvelopeThatVerifies() throws Exception {
     final int proposer = block1.getBlock().getProposerIndex().intValue();
     final XmssSignature signature =
         safeJoin(
@@ -202,7 +212,7 @@ class LocalXmssSignerTest {
   }
 
   @Test
-  void takesANewLeafForEachSignatureAcrossRestarts() {
+  void takesANewLeafForEachSignatureAcrossRestarts() throws Exception {
     final BeaconState state = block1.getState();
     final AttestationData data =
         SPEC.getGenericAttestationData(
@@ -263,12 +273,21 @@ class LocalXmssSignerTest {
         .isTrue();
   }
 
-  private XmssSigner signer(final int validatorIndex) {
-    return new LocalXmssSigner(
-        SPEC,
-        signingKey(validatorIndex),
-        new LocalXmssLeafCounters(SyncDataAccessor.create(dir), dir),
-        SYNC_RUNNER);
+  // The signer of a node that starts just before genesis and signs just after it
+  private XmssSigner signer(final int validatorIndex) throws IOException {
+    closeLeafCounters();
+    final UInt64 genesisTime = UInt64.valueOf(1_000);
+    final StubTimeProvider timeProvider = StubTimeProvider.withTimeInSeconds(genesisTime.minus(1));
+    final LocalXmssLeafCounters counters =
+        new LocalXmssLeafCounters(
+            SyncDataAccessor.create(dir),
+            dir,
+            new XmssLeafLimit(SPEC, timeProvider, () -> SafeFuture.completedFuture(genesisTime)));
+    leafCounters = Optional.of(counters);
+    final XmssSigningKey signingKey = signingKey(validatorIndex);
+    counters.openCounter(signingKey.getPublicKey());
+    timeProvider.advanceTimeBySeconds(1);
+    return new LocalXmssSigner(SPEC, signingKey, counters, SYNC_RUNNER);
   }
 
   private XmssSigningKey signingKey(final int validatorIndex) {

@@ -19,6 +19,8 @@ import java.net.URI;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
@@ -82,6 +84,7 @@ public class PqKeyFactory {
   private final AtomicInteger locallyCachedKeyCount = new AtomicInteger();
   private final AtomicInteger publishedKeyCount = new AtomicInteger();
   private final AtomicInteger builtKeyCount = new AtomicInteger();
+  private final Set<XmssPublicKey> keysWithoutLeafCounter = ConcurrentHashMap.newKeySet();
 
   public PqKeyFactory(
       final Spec spec,
@@ -156,16 +159,22 @@ public class PqKeyFactory {
   }
 
   /**
-   * Logs where the leanXMSS keys loaded so far came from. A built key takes far longer than a
-   * cached one, so this shows whether the caches are used.
+   * Logs where the leanXMSS keys loaded so far came from, and how many have no leaf counter. A
+   * built key takes far longer than a cached one, so this shows whether the caches are used.
    */
-  public void logXmssKeySources() {
+  public void logXmssKeySummary() {
     LOG.info(
         "leanXMSS keys loaded so far: {} from the local cache, {} from the published caches, {}"
             + " built from their seeds",
         locallyCachedKeyCount,
         publishedKeyCount,
         builtKeyCount);
+    if (!keysWithoutLeafCounter.isEmpty()) {
+      LOG.info(
+          "{} of these leanXMSS keys have no leaf counter, so they are new or have lost it. They"
+              + " start past every leaf they can have used by now",
+          keysWithoutLeafCounter.size());
+    }
   }
 
   public PqValidatorKeys create(final BLSPublicKey blsPublicKey, final PqValidatorSeeds seeds) {
@@ -181,12 +190,25 @@ public class PqKeyFactory {
       final PqValidatorSeeds seeds,
       final Optional<PublishedKey> publishedKey) {
     final XmssSigningKey xmssKey = loadXmssKey(blsPublicKey, seeds.xmssSeed(), publishedKey);
+    openLeafCounter(xmssKey.getPublicKey());
     return new PqValidatorKeys(
         new SlashingProtectedXmssSigner(
             blsPublicKey,
             slashingProtector,
             new LocalXmssSigner(spec, xmssKey, leafCounters, asyncRunner)),
         loadVrfTree(blsPublicKey, seeds.vrfSeed()));
+  }
+
+  // The validator still loads if this fails: it can't sign, but the node's others can
+  private void openLeafCounter(final XmssPublicKey publicKey) {
+    try {
+      if (!leafCounters.openCounter(publicKey)) {
+        keysWithoutLeafCounter.add(publicKey);
+      }
+    } catch (final IOException | IllegalArgumentException e) {
+      LOG.error(
+          "Unable to read the leaf counter of XMSS key {}, which will sign nothing", publicKey, e);
+    }
   }
 
   /** A key's account of the keys' mnemonic, and its public key, as its keystore names them. */

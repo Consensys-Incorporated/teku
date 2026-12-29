@@ -108,8 +108,8 @@ public class ValidatorLoader {
     slashingProtectionLogger.protectionSummary(ownedValidators.getValidators());
   }
 
-  public void logXmssKeySources() {
-    pqKeyFactory.ifPresent(PqKeyFactory::logXmssKeySources);
+  public void logXmssKeySummary() {
+    pqKeyFactory.ifPresent(PqKeyFactory::logXmssKeySummary);
   }
 
   public DeleteKeyResult deleteLocalMutableValidator(final BLSPublicKey publicKey) {

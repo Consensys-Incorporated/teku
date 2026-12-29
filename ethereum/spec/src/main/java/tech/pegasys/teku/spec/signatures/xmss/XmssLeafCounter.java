@@ -40,13 +40,11 @@ public record XmssLeafCounter(UInt64 nextLeafIndex) {
   /**
    * get_next_xmss_leaf_index: the leaf to sign at, and the counter past it.
    *
-   * @throws XmssLeavesUsedUpException once every leaf of the key is used: the validator must rotate
-   *     its key
+   * @throws XmssLeavesUsedUpException once every leaf of the key is used
    */
   public NextLeaf next() {
     if (nextLeafIndex.isGreaterThanOrEqualTo(XMSS_KEY_LEAVES)) {
-      throw new XmssLeavesUsedUpException(
-          "Every leaf of the XMSS key is used: the validator must rotate its key");
+      throw new XmssLeavesUsedUpException("Every leaf of the XMSS key is used");
     }
     return new NextLeaf(nextLeafIndex, new XmssLeafCounter(nextLeafIndex.plus(1)));
   }

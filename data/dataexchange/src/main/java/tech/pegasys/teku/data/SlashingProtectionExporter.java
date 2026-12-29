@@ -55,7 +55,9 @@ public class SlashingProtectionExporter {
   public Map<BLSPublicKey, String> initialise(final Consumer<String> infoLogger) {
     final File slashingProtectionRecords = slashProtectionPath.toFile();
     final Map<BLSPublicKey, String> importErrors = new HashMap<>();
-    for (File currentFile : slashingProtectionRecords.listFiles()) {
+    // The directory also holds the XMSS keys' leaf counters
+    for (File currentFile :
+        slashingProtectionRecords.listFiles((__, name) -> name.endsWith(".yml"))) {
       final Optional<String> maybeError = readSlashProtectionFile(currentFile, infoLogger);
       maybeError.ifPresent(
           error -> {

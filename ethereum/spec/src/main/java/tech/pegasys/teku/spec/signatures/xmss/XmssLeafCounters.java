@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.spec.signatures.xmss;
 
+import java.io.IOException;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.xmss.XmssPublicKey;
@@ -24,9 +25,17 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
 public interface XmssLeafCounters {
 
   /**
+   * Notes that {@code publicKey} is now loaded here, so that every leaf used elsewhere was used by
+   * now, and checks its record. It must be called before the key signs.
+   *
+   * @return whether the key has a record. Without one, it starts past every leaf it can have used
+   * @throws IOException if the record cannot be read
+   */
+  boolean openCounter(XmssPublicKey publicKey) throws IOException;
+
+  /**
    * Takes the next unused leaf of {@code publicKey}, whose signing key holds the leaves {@code
-   * firstLeafIndex} to {@code lastLeafIndex}, and records it as used before completing. A key with
-   * no record starts at {@code firstLeafIndex + 1}, past the leaf of its proof of possession.
+   * firstLeafIndex} to {@code lastLeafIndex}, and records it as used before completing.
    *
    * <p>Fails, and hands out no leaf, if the record cannot be read or written, or with {@link
    * XmssLeavesUsedUpException} once the key's leaves are used up.

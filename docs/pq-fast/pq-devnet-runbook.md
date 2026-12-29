@@ -71,7 +71,7 @@ A PQ node starts from a finalized state as on any network, since 2026-12-21 (O5,
 - It checks the state against PQ's weak subjectivity period, which counts the core's stake, and backfills the blocks before it, checking each one's XMSS signature.
 - `PqTwoNodesTest`, once its two nodes finalize, starts a third from node A's finalized state through A's Beacon API (`--checkpoint-sync-url=http://127.0.0.1:<A's REST port>`).
 
-To resync a node, delete `<data-path>/beacon` only. `<data-path>/validator` holds the leaf counters and slashing protection, and a key whose counter is gone signs again from the start of its range, at leaves it has already used ("Keys and leaves" below).
+To resync a node, delete `<data-path>/beacon` only. `<data-path>/validator` holds the leaf counters and slashing protection, and a key whose counter is gone skips at least 64 leaves ("Leaf counters" below).
 
 ## A network from a written genesis
 
@@ -143,10 +143,34 @@ FOCIL (EIP-7805) is declined for Hegotá, and Teku no longer has it: Heze has no
 Each XMSS signature uses a new leaf, starting one past the first leaf of the key's range, which signs the EIP-8483 proof of possession. The validator data directory holds:
 
 - `slashprotection/<XMSS key>.xmss-leaf-counter`: the next leaf, `next_leaf_index: N`. It is written and synced before each signature.
+- `slashprotection/xmss-leaf-counters.lock`: locked while a node uses the counters. A second node with the same directory refuses to start.
 - `pq-keys/<BLS key>.xmss-cache`: the XMSS key's cache, rebuilt when missing or over other leaves than `--xmss-leaves`. A key over other leaves is another key, with its own leaf counter.
 - `pq-keys/<BLS key>.vrf-cache`: the VRF tree's cache (its slots, root and tree), derived again when missing, damaged, of another seed or over other slots than `--vrf-slots`. Deriving a tree over 2^20 slots takes about a quarter of a second, about a minute at every start for 1,000 validators without it.
 
-Never copy a validator directory to a second node that runs at the same time, and never restore an older one. Two signatures at one leaf break the key's security. With 64 validators on minimal, a validator used about 1.6 leaves an epoch (an attestation, and a share of the PTC messages, proposals, envelopes and preferences), so a key of 2^16 leaves lasts about 40,000 epochs: 22 days on minimal. One of 2^20 leaves lasts 16 times as long.
+With 64 validators on minimal, a validator used about 1.6 leaves an epoch (an attestation, and a share of the PTC messages, proposals, envelopes and preferences), so a key of 2^16 leaves lasts about 40,000 epochs: 22 days on minimal. One of 2^20 leaves lasts 16 times as long.
+
+### Leaf counters
+
+Two signatures at one leaf let anyone forge there, while skipping leaves is harmless. So a key without a counter, whether it is new or has lost it, starts past every leaf it can have used. No flag is needed, and a launch command never has to change.
+
+- **The limit.** By a given slot a key may have used at most `64 + slots since the first PQ slot` leaves. A validator uses one or two an epoch, and three for each block it proposes. Teku enforces the limit: no key signs at or past it, so this holds however often a counter is lost.
+- **Networks of about three validators or fewer.** A validator that proposes about a third of all slots or more needs over a leaf a slot, so it reaches the limit and misses duties (`Not signing with XMSS key … yet`). Other clients and older Teku builds don't hold keys to the limit, so when such a key moves here, write its counter by hand (below).
+- **A new network.** Keys that load before genesis, or before the fork to PQ, start at leaf 1.
+- **A lost counter, a new validator, or a key moved from another client.** The key starts at the limit of the slot it loaded in and signs from the next slot on, one leaf for each slot since. So in its first slots it can miss a second duty in one slot, such as the envelope of its block or a payload attestation beside its attestation. Teku logs `… of these leanXMSS keys have no leaf counter, so they are new or have lost it`. Stop the other client first.
+- **How long this works.** With 12 s slots, the limit passes 2^16 leaves (Teku's default range) after about 9 days, 2^20 (orb-devnet-1) after about 145 days, and a full key's 2^32 after about 1,600 years. After that a key without a counter signs nothing, and Teku logs an error with the file to write by hand, for example `next_leaf_index: 50000`. It must be past every leaf the key has used. Teku reads it at the key's next signature, without a restart. Keys that have their counter are not affected.
+- **The clock must be right** when a key without a counter loads: one set too far back makes the key start too low.
+- **Never restore an older validator directory, or run a copy of one on a second node.** Teku can't detect either: only a directory shared by two nodes is refused.
+
+### When a key runs out of leaves
+
+With 12 s slots and 1.6 leaves an epoch, a key of 2^16 leaves lasts about 6 months, one of 2^20 about 8 years and a full key about 30,000 years. Teku warns once less than a tenth of a key's leaves are left (`XMSS key … has … of its … leaves left`), about 18 days before a key of 2^16 leaves runs out. After its last leaf the key signs nothing: the validator misses its duties, but is not slashed.
+
+Izar has no way to give a validator another key, and other `--xmss-leaves` make another key. So replace the validator:
+
+1. Exit it with a withdrawal request of amount 0 from its execution address. This takes no XMSS signature, so it works without leaves. The validator must have been active for `SHARD_COMMITTEE_PERIOD` (256) epochs.
+2. Deposit a new validator with a new key.
+
+A consolidation request moves the stake to another active validator instead, if that one's maximum effective balance allows.
 
 ## Beacon API
 

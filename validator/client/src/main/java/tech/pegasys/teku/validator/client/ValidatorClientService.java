@@ -54,6 +54,7 @@ import tech.pegasys.teku.spec.signatures.LocalSlashingProtector;
 import tech.pegasys.teku.spec.signatures.LocalSlashingProtectorConcurrentAccess;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.spec.signatures.xmss.LocalXmssLeafCounters;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafLimit;
 import tech.pegasys.teku.validator.api.BuilderWarmupChannel;
 import tech.pegasys.teku.validator.api.GraffitiManager;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
@@ -186,7 +187,8 @@ public class ValidatorClientService extends Service {
         (publicKey) -> graffitiManager.flatMap(manager -> manager.getGraffiti(publicKey));
 
     final ValidatorLoader validatorLoader =
-        createValidatorLoader(services, config, asyncRunner, updatableGraffitiProvider);
+        createValidatorLoader(
+            services, config, asyncRunner, updatableGraffitiProvider, genesisDataProvider);
 
     final MetricsSystem metricsSystem = services.getMetricsSystem();
 
@@ -390,7 +392,7 @@ public class ValidatorClientService extends Service {
                     "Starting duties with the {} validators loaded so far. The others start theirs"
                         + " once they have loaded, within an epoch",
                     validatorLoader.getOwnedValidators().getValidatorCount());
-                validatorLoader.logXmssKeySources();
+                validatorLoader.logXmssKeySummary();
               }
             },
             MAX_WAIT_FOR_ALL_VALIDATORS);
@@ -491,7 +493,8 @@ public class ValidatorClientService extends Service {
       final ServiceConfig services,
       final ValidatorClientConfiguration config,
       final AsyncRunner asyncRunner,
-      final Function<BLSPublicKey, Optional<Bytes32>> updatableGraffitiProvider) {
+      final Function<BLSPublicKey, Optional<Bytes32>> updatableGraffitiProvider,
+      final GenesisDataProvider genesisDataProvider) {
     final Path slashingProtectionPath = getSlashingProtectionPath(services.getDataDirLayout());
     final SlashingProtector slashingProtector =
         config.getValidatorConfig().isLocalSlashingProtectionSynchronizedModeEnabled()
@@ -514,7 +517,12 @@ public class ValidatorClientService extends Service {
                     config.getSpec(),
                     slashingProtector,
                     new LocalXmssLeafCounters(
-                        SyncDataAccessor.create(slashingProtectionPath), slashingProtectionPath),
+                        SyncDataAccessor.create(slashingProtectionPath),
+                        slashingProtectionPath,
+                        new XmssLeafLimit(
+                            config.getSpec(),
+                            services.getTimeProvider(),
+                            genesisDataProvider::getGenesisTime)),
                     services.getDataDirLayout().getValidatorDataDirectory().resolve("pq-keys"),
                     asyncRunner,
                     config.getValidatorConfig().getPqKeyRanges(),

@@ -25,6 +25,7 @@ import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.infrastructure.async.SyncAsyncRunner.SYNC_RUNNER;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -35,6 +36,8 @@ import java.util.UUID;
 import org.apache.commons.lang3.tuple.Pair;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tech.pegasys.teku.bls.BLSPublicKey;
@@ -43,8 +46,10 @@ import tech.pegasys.teku.bls.keystore.model.Pbkdf2PseudoRandomFunction;
 import tech.pegasys.teku.bls.keystore.pq.Erc8517;
 import tech.pegasys.teku.bls.keystore.pq.Erc8519Keystore;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.io.SyncDataAccessor;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -53,6 +58,7 @@ import tech.pegasys.teku.spec.signatures.xmss.LocalXmssLeafCounters;
 import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
 import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
 import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafLimit;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.KeyStoreFilesLocator;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
@@ -94,6 +100,25 @@ class Erc8519ValidatorLoadingTest {
   @TempDir Path cacheDir;
   @TempDir Path slashingProtectionDir;
   @TempDir Path publishedDir;
+
+  private LocalXmssLeafCounters leafCounters;
+
+  @BeforeEach
+  void openLeafCounters() {
+    leafCounters =
+        new LocalXmssLeafCounters(
+            SyncDataAccessor.create(slashingProtectionDir),
+            slashingProtectionDir,
+            new XmssLeafLimit(
+                spec,
+                StubTimeProvider.withTimeInSeconds(0),
+                () -> SafeFuture.completedFuture(UInt64.ONE)));
+  }
+
+  @AfterEach
+  void closeLeafCounters() throws IOException {
+    leafCounters.close();
+  }
 
   @Test
   void theToolsAccountSeedGivesItsXmssKey() {
@@ -220,8 +245,7 @@ class Erc8519ValidatorLoadingTest {
                 new PqKeyFactory(
                     spec,
                     mock(SlashingProtector.class),
-                    new LocalXmssLeafCounters(
-                        SyncDataAccessor.create(slashingProtectionDir), slashingProtectionDir),
+                    leafCounters,
                     cacheDir,
                     SYNC_RUNNER,
                     Optional.of(caches),
@@ -290,13 +314,7 @@ class Erc8519ValidatorLoadingTest {
 
   private PqKeyFactory pqKeyFactory(final PqKeyRanges ranges) {
     return new PqKeyFactory(
-        spec,
-        mock(SlashingProtector.class),
-        new LocalXmssLeafCounters(
-            SyncDataAccessor.create(slashingProtectionDir), slashingProtectionDir),
-        cacheDir,
-        SYNC_RUNNER,
-        ranges);
+        spec, mock(SlashingProtector.class), leafCounters, cacheDir, SYNC_RUNNER, ranges);
   }
 
   private Path writeKeystore(final Bytes xmssPublicKey) throws Exception {

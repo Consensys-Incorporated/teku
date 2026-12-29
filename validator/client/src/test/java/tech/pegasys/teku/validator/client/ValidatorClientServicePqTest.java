@@ -142,7 +142,7 @@ class ValidatorClientServicePqTest {
     timeProvider.advanceTimeBySeconds(1);
     asyncRunner.executeDueActions();
     assertThat(canStart).isCompleted();
-    verify(validatorLoader).logXmssKeySources();
+    verify(validatorLoader).logXmssKeySummary();
   }
 
   @Test

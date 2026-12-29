@@ -9,7 +9,7 @@ Written 2026-12-11. Revised 2026-12-14: the crypto moves to 160-bit leanXMSS (4.
 >
 > - **Nothing to regenerate:** keys, caches, signatures and VRF proofs are byte for byte those of leanVM 0.25 (orb-devnet-1) and 0.26 (the spec's vectors).
 > - **Leaves:** a key is always over the leaves `0` to `2^n − 1`, so `--xmss-leaves=16:65535` is refused.
-> - **Leaf reuse is still Teku's job:** the library signs at whatever leaf it is given.
+> - **Leaf reuse is still Teku's job:** the library signs at whatever leaf it is given. A key without a leaf counter starts past every leaf it can have used (V15).
 >
 > Where the sections below say `lean-pq`, they record what was used at the time.
 
@@ -1379,7 +1379,13 @@ orb-devnet-1 starts with every fork at genesis, Izar (PQ with orbit, consensus-s
 - **Key building.** A build now uses every core, so `PqKeyFactory` builds one key at a time (keys still load from caches in parallel). It takes about 1.7 times the CPU: 37 s for 2^20 leaves, which is 2.8 s on 14 cores (21 s on one core before).
 - **Test keys.** `PqTestKeys` are now the spec's own, so the genesis known answers are plain v1.7.3 pyspec's, without swapping in 0.25 keys.
 - **Speed**, one thread, Apple M-series: signing 38 ms (27 before), verifying 0.019 ms (0.014), a VRF proof 0.25 ms (0.41), verifying one 0.009 ms (the same). A full block's 1,152 signatures take about 22 ms on one core (16). eth-xmss-vrf PR 73 should make building and signing faster.
-- **Next:** refuse to sign when a key's leaf counter is missing. Today a lost counter starts the key again at its first leaves, which reuses them.
+
+**V15 · Never reuse a leaf when a counter is lost or shared.** Done on 2026-12-29. J1's counter let a key use its leaves again in two cases.
+- **A lost counter** started the key again at its first leaves. Now a key without one starts past every leaf it can have used by then, at most `64 + slots since the first PQ slot`, and no key ever signs past that limit. Before the first PQ slot this is leaf 1. Nimbus also skips a leaf per slot. A validator that proposes about a third of all slots or more reaches the limit and misses duties. Prysm, Lodestar and Silver have a flag for new keys instead, but launch commands are set once, so it stays on and protects nothing.
+- **Two nodes sharing a validator directory** each kept the counters in memory and signed at the same leaves. Now the second refuses to start: the directory is locked by the operating system until the first ends.
+- **Slashing protection export** crashed on any directory with a leaf counter. It now reads only the `.yml` records.
+- **A key that runs out of leaves** can't be replaced in Izar: its validator exits, and a new one is deposited (runbook). Teku warns once less than a tenth of a key's leaves are left, and says so when they are used up.
+- **Not covered:** an older copy of a validator directory restored, a copy run on another machine, or a clock set far back. On a devnet with pruned keys, a key without a counter is refused once the limit passes its range (about 145 days for 2^20 leaves). Moving a counter between clients (EIP-8559) is still by hand.
 
 ### Phase O. Deferred
 
