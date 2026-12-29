@@ -17,7 +17,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
-import org.ethereum.leanpq.LeanPqException;
+import org.ethereum.ethxmssvrf.EthXmssVrfException;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 /**
@@ -26,7 +26,7 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  * when done.
  *
  * <p>A key built for a range of leaves signs only inside it, and its public key is not that of the
- * same seed over another range.
+ * same seed over another range. The range is the leaves 0 to 2^n - 1, for some n up to 32.
  *
  * <p>The tree holds no secret. {@link #cacheToBytes()} saves it, and a key loaded from it hashes no
  * leaf.
@@ -38,12 +38,12 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  */
 public final class XmssSigningKey implements AutoCloseable {
 
-  // The layout of lean-pq 0.24's cache, which cacheSize follows
+  // The layout of eth-xmss-vrf's cache, which cacheSize follows
   private static final int CACHE_HEADER_SIZE = 2 * XmssConstants.LEAF_INDEX_SIZE;
   private static final int CACHE_ROOT_SIZE = 20;
   static final int CACHE_BOTTOM_TREE_LEAVES = 1 << 10;
 
-  private final org.ethereum.leanpq.XmssSecretKey key;
+  private final org.ethereum.ethxmssvrf.XmssSecretKey key;
   private final XmssPublicKey publicKey;
   private final UInt64 firstLeafIndex;
   private final UInt64 lastLeafIndex;
@@ -51,13 +51,11 @@ public final class XmssSigningKey implements AutoCloseable {
   XmssSigningKey(
       final XmssSecretKey secretKey, final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
     this(
-        org.ethereum.leanpq.XmssSecretKey.fromSeedPruned(
-            secretKey.toBytes().toArray(),
-            checkedLeafIndex(firstLeafIndex),
-            checkedLastLeafIndex(firstLeafIndex, lastLeafIndex)));
+        org.ethereum.ethxmssvrf.XmssSecretKey.fromSeed(
+            secretKey.toBytes().toArray(), logLifetime(firstLeafIndex, lastLeafIndex)));
   }
 
-  private XmssSigningKey(final org.ethereum.leanpq.XmssSecretKey key) {
+  private XmssSigningKey(final org.ethereum.ethxmssvrf.XmssSecretKey key) {
     this.key = key;
     this.publicKey = XmssPublicKey.fromBytes(Bytes.wrap(key.publicKey()));
     this.firstLeafIndex = UInt64.valueOf(key.firstLeafIndex());
@@ -70,11 +68,11 @@ public final class XmssSigningKey implements AutoCloseable {
     try {
       return Optional.of(
           new XmssSigningKey(
-              org.ethereum.leanpq.XmssSecretKey.fromCacheBytes(
+              org.ethereum.ethxmssvrf.XmssSecretKey.fromCacheBytes(
                   secretKey.toBytes().toArray(),
                   publicKey.toBytes().toArray(),
                   cache.toArrayUnsafe())));
-    } catch (final LeanPqException e) {
+    } catch (final EthXmssVrfException e) {
       return Optional.empty();
     }
   }
@@ -96,13 +94,13 @@ public final class XmssSigningKey implements AutoCloseable {
   /**
    * The size of the {@link #cacheToBytes() cache} of a key over the leaves {@code firstLeafIndex}
    * to {@code lastLeafIndex}: the two leaves, each a little-endian uint32, then the root of each
-   * bottom tree of {@value #CACHE_BOTTOM_TREE_LEAVES} leaves the range touches. A file of caches of
-   * one range, such as a devnet's, holds them at multiples of this size.
+   * bottom tree of {@value #CACHE_BOTTOM_TREE_LEAVES} leaves, or of the only one if the range is
+   * smaller. A file of caches of one range, such as a devnet's, holds them at multiples of this
+   * size.
    */
   public static int cacheSize(final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
-    final long first = checkedLeafIndex(firstLeafIndex);
-    final long last = checkedLastLeafIndex(firstLeafIndex, lastLeafIndex);
-    final long bottomTrees = last / CACHE_BOTTOM_TREE_LEAVES - first / CACHE_BOTTOM_TREE_LEAVES + 1;
+    final long leaves = 1L << logLifetime(firstLeafIndex, lastLeafIndex);
+    final long bottomTrees = Math.max(1, leaves / CACHE_BOTTOM_TREE_LEAVES);
     return Math.toIntExact(CACHE_HEADER_SIZE + bottomTrees * CACHE_ROOT_SIZE);
   }
 
@@ -129,23 +127,19 @@ public final class XmssSigningKey implements AutoCloseable {
     key.close();
   }
 
-  private static long checkedLastLeafIndex(
-      final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
+  /** The n of a key over the leaves 0 to 2^n - 1, the only ones leanXMSS builds a key over. */
+  static int logLifetime(final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
     checkArgument(
-        firstLeafIndex.isLessThanOrEqualTo(lastLeafIndex),
-        "XMSS leaves %s to %s are not a range",
+        lastLeafIndex.isLessThanOrEqualTo(XmssConstants.MAX_LEAF_INDEX),
+        "XMSS leaf index %s is above %s",
+        lastLeafIndex,
+        XmssConstants.MAX_LEAF_INDEX);
+    final long leaves = lastLeafIndex.longValue() + 1;
+    checkArgument(
+        firstLeafIndex.isZero() && Long.bitCount(leaves) == 1,
+        "A leanXMSS key is built over the leaves 0 to 2^n - 1, such as 0:1048575, not over %s:%s",
         firstLeafIndex,
         lastLeafIndex);
-    return checkedLeafIndex(lastLeafIndex);
-  }
-
-  // A leaf index is a uint32
-  private static long checkedLeafIndex(final UInt64 leafIndex) {
-    checkArgument(
-        leafIndex.isLessThanOrEqualTo(XmssConstants.MAX_LEAF_INDEX),
-        "XMSS leaf index %s is above %s",
-        leafIndex,
-        XmssConstants.MAX_LEAF_INDEX);
-    return leafIndex.longValue();
+    return Long.numberOfTrailingZeros(leaves);
   }
 }

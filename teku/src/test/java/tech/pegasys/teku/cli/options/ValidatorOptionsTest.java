@@ -311,13 +311,14 @@ public class ValidatorOptionsTest extends AbstractBeaconNodeCommandTest {
   @Test
   public void pqKeyRanges_shouldAcceptFull() {
     final ValidatorConfig config =
-        getTekuConfigurationFromArguments("--xmss-leaves", "16:65535", "--vrf-slots", "full")
+        getTekuConfigurationFromArguments("--xmss-leaves", "full", "--vrf-slots", "full")
             .validatorClient()
             .getValidatorConfig();
     assertThat(config.getPqKeyRanges())
         .isEqualTo(
             new PqKeyRanges(
-                PqKeyRange.of(16, 65_535), new PqKeyRange(UInt64.ZERO, PqKeyRange.MAX_INDEX)));
+                new PqKeyRange(UInt64.ZERO, PqKeyRange.MAX_INDEX),
+                new PqKeyRange(UInt64.ZERO, PqKeyRange.MAX_INDEX)));
   }
 
   @Test
@@ -328,6 +329,25 @@ public class ValidatorOptionsTest extends AbstractBeaconNodeCommandTest {
             "Invalid value for option '--xmss-leaves': Expected first:last or full but got"
                 + " 0-65535");
     assertThat(result).isGreaterThan(0);
+  }
+
+  @Test
+  public void xmssLeaves_shouldRejectLeavesNoKeyIsBuiltOver() {
+    final int result = beaconNodeCommand.parse(new String[] {"--xmss-leaves=16:65535"});
+    assertThat(getCommandLineOutput())
+        .contains(
+            "Invalid value for option '--xmss-leaves': A leanXMSS key is built over the leaves 0 to"
+                + " 2^n - 1, such as 0:1048575, not over 16:65535");
+    assertThat(result).isGreaterThan(0);
+  }
+
+  @Test
+  public void vrfSlots_shouldAcceptAnyRange() {
+    final ValidatorConfig config =
+        getTekuConfigurationFromArguments("--vrf-slots=16:65535")
+            .validatorClient()
+            .getValidatorConfig();
+    assertThat(config.getPqKeyRanges().vrfSlots()).isEqualTo(PqKeyRange.of(16, 65_535));
   }
 
   @Test

@@ -26,6 +26,7 @@ import picocli.CommandLine.Option;
 import tech.pegasys.teku.bls.keystore.pq.Erc8517Mnemonic;
 import tech.pegasys.teku.cli.converter.PicoCliVersionProvider;
 import tech.pegasys.teku.cli.converter.PqKeyRangeConverter;
+import tech.pegasys.teku.cli.converter.XmssLeavesConverter;
 import tech.pegasys.teku.cli.options.MinimalEth2NetworkOptions;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -158,8 +159,8 @@ public class GenesisCommand {
         paramLabel = "<first:last|full>",
         description =
             "On a PQ network, the leaves the validators' leanXMSS keys are built over, as the"
-                + " network's keys were generated\nDefault: 0:65535",
-        converter = PqKeyRangeConverter.class)
+                + " network's keys were generated: always 0 to 2^n - 1\nDefault: 0:65535",
+        converter = XmssLeavesConverter.class)
     private PqKeyRange pqXmssLeaves = PqKeyRanges.DEFAULT.xmssLeaves();
 
     @Option(

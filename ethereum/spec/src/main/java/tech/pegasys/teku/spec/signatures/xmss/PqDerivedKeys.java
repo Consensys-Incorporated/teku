@@ -26,9 +26,10 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
  * and a VRF tree over its slots ({@link PqKeyRanges}). Its genesis registers their public key and
  * root, and its validator clients build the same keys, so both must use the same ranges.
  *
- * <p>A full XMSS key takes about 24 hours to build, and a full VRF tree about 17 minutes, for each
- * validator. Pruned ones take seconds. Their public key and root are not those of the full key and
- * tree of the same seeds, so every client must prune the same way to share a devnet.
+ * <p>A full XMSS key takes about 42 hours of CPU time to build, and a full VRF tree about 18
+ * minutes, for each validator. Pruned ones take seconds. Their public key and root are not those of
+ * the full key and tree of the same seeds, so every client must prune the same way to share a
+ * devnet.
  */
 public final class PqDerivedKeys {
 

@@ -5,6 +5,14 @@ Written 2026-12-11. Revised 2026-12-14: the crypto moves to 160-bit leanXMSS (4.
 
 *This copy is on `pq-fast-yolo`. It is `pq-fast`'s plan as of `8d50085491`, which already records what the prototype did for orb-devnet-0 (3.6, 3.7); the status page on this branch says what the prototype has done.*
 
+> **Crypto library: `eth-xmss-vrf`, not leanVM's `lean-pq` (since 2026-12-29, decision 5, V14).** All consensus clients are asked to move to [`ethereum/eth-xmss-vrf`](https://github.com/ethereum/eth-xmss-vrf), unless they have their own implementation. Teku uses `org.ethereum:eth-xmss-vrf` 0.3.0 for leanXMSS and the VRF.
+>
+> - **Nothing to regenerate:** keys, caches, signatures and VRF proofs are byte for byte those of leanVM 0.25 (orb-devnet-1) and 0.26 (the spec's vectors).
+> - **Leaves:** a key is always over the leaves `0` to `2^n − 1`, so `--xmss-leaves=16:65535` is refused.
+> - **Leaf reuse is still Teku's job:** the library signs at whatever leaf it is given.
+>
+> Where the sections below say `lean-pq`, they record what was used at the time.
+
 - **Markers:** statements are read from the spec or the code unless marked **[inferred]** (my reasoning, not checked in code) or **[verify]** (check when the commit starts).
 - **Sizes** are estimates of added lines, main plus tests. They exist to keep every commit under about 1,000 lines, not as commitments.
 - **Sibling project:** `zilm13/pq-dc-yolo` (EIP-8453, paused 2026-12-09) has its plan and status in `docs/pqdc/`. This plan follows its format, reuses its verified commits (3.2), and differs from it wherever the spec differs (4.1).
@@ -35,6 +43,7 @@ Each entry in [section 7](#7-commit-plan) is one commit. Work them in order with
 | 2 | **The spec is `pq-orbit`**: `specs/_features/pq` on consensus-specs branch `pq-orbit` (section 1). Not upstream `pq`, not `dc-pq-yolo`/EIP-8453. |
 | 3 | **160-bit leanXMSS** (2026-12-14). The crypto moves from 144-bit leanXMSS (18-byte hashes) to 160-bit (20-byte hashes) when the spec and lean-pq do: phase S. Both did on 2026-12-15 (decision 4). |
 | 4 | **Pin `pq-orbit` at `eda0e51e`** (2026-12-15), orb-devnet-0's spec (3.7), with `lean-pq` 0.24.0-beta.1. Phase S runs after B5 and before C: S1 and S2 move the crypto to 160 bits, S3 moves B2's and B3's values to the new pin. Every entry from C on is written at 160 bits and at this pin (4.10, 4.11). The devnet page calls the pin tentative; a later pin is a re-pin as risk 1 says. |
+| 5 | **leanXMSS and the VRF come from `eth-xmss-vrf`** (2026-12-29), the library shared by the consensus clients, in place of leanVM's `lean-pq`. Izar uses no leanVM aggregates, so Teku no longer depends on leanVM (V14). |
 
 **Still open** (each has a default in section 5; say so if you want another):
 
@@ -62,7 +71,7 @@ Each entry in [section 7](#7-commit-plan) is one commit. Work them in order with
 | Spec lineage | `GLOAS → HEZE → PQ` (`pysetup/md_doc_paths.py`). The spec's Heze is EIP-8015 (no eth1 fields), EIP-8365 (no new `0x00` validators) and EIP-8483 (PQ registrations). It is **not** master's Heze (3.1). |
 | Reference tests | `pq` is in `TESTGEN_FORKS` on this branch, so `make test reftests=true fork=pq` writes consensus-spec-tests vectors for PQ. Teku runs a local directory of vectors with `-Dteku.ref-test.root-dir` (section 6). |
 | Upstream `pq` | `origin/pq` at `ba67f6b06`, on the same master commit. `pq-orbit` "follows upstream pq's key model" but differs from it by +2,186 / −1,600 lines in `specs/_features/pq` (at `60cdd0746`: no leanVM aggregation, no aggregation committees, attesting sets, other key sizes). Upstream `pq` is not a source for this plan. |
-| Crypto | `py-lean-pq==0.24.0b1` in the spec at the pin; Java `io.github.crate-crypto:lean-pq:0.24.0-beta.1` (on Maven Central since 2026-12-15), the bindings of leanVM `bindings-v0.24.0-beta.1` (`bf2fbc09`, a pre-release; the final release is pending). Its public API (`LeanPq`, `XmssSecretKey`, `VrfKey`, the same ten classes) is 0.23's, signature for signature, compared with `javap` on 2026-12-15; only the sizes change. The scheme is 160-bit leanXMSS: Keccak-256 truncated to 20 bytes, `PROTOCOL_VERSION` 9, not interoperable with 0.23, so every key is made again. Sizes: public key 40 bytes, signature 2,264 (the 4-byte little-endian leaf index, then 2,260), seed 32, message 40; VRF root and values 40, a VRF proof 1,320 (33 × 40). Teku moved to it from 0.23.0-beta.3 (144-bit: key 36, signature 1,894, message 36, VRF nodes 36) in S1 and S2 (`9393a48267`); B3's `PqConstants` keep the 144-bit sizes until S3. |
+| Crypto | **Since V14: Java `org.ethereum:eth-xmss-vrf:0.3.0`**, from its own Maven repository (`https://ethereum.github.io/eth-xmss-vrf/maven`; it is not on Maven Central). Before: `py-lean-pq==0.24.0b1` in the spec at the pin; Java `io.github.crate-crypto:lean-pq:0.24.0-beta.1` (on Maven Central since 2026-12-15), the bindings of leanVM `bindings-v0.24.0-beta.1` (`bf2fbc09`, a pre-release; the final release is pending). Its public API (`LeanPq`, `XmssSecretKey`, `VrfKey`, the same ten classes) is 0.23's, signature for signature, compared with `javap` on 2026-12-15; only the sizes change. The scheme is 160-bit leanXMSS: Keccak-256 truncated to 20 bytes, `PROTOCOL_VERSION` 9, not interoperable with 0.23, so every key is made again. Sizes: public key 40 bytes, signature 2,264 (the 4-byte little-endian leaf index, then 2,260), seed 32, message 40; VRF root and values 40, a VRF proof 1,320 (33 × 40). Teku moved to it from 0.23.0-beta.3 (144-bit: key 36, signature 1,894, message 36, VRF nodes 36) in S1 and S2 (`9393a48267`); B3's `PqConstants` keep the 144-bit sizes until S3. |
 | 160-bit scheme | `ethereum/lean-xmss` (leanXMSS) and `ethereum/lean-sphincs` (leanSPHINCS), each a Lean 4 specification with a security proof and an EVM verifier, both under audit (read 2026-12-14). leanXMSS is the validators' scheme: Keccak-256 truncated to 20 bytes, secrets from SHAKE256, one tree of height 32 over WOTS+C keys (80 chains of 4 positions, target sum 160), 159-bit SUF-CMA (4.10 says what that bound covers). Public key 40 bytes (root ‖ P), signature 2,260 (randomizer, 80 chain values, 32 path nodes) plus the leaf index, message 40, seed 32. leanSPHINCS is stateless, for signing transactions on the execution layer, not for the consensus layer: 6,772-byte signatures, 40-byte keys. leanVM 0.24 implements both, and the spec adopted it at `eda0e51e` (4.10). |
 | Teku base | `master` at `dab62cc901` (reference tests `v1.7.0-beta.6`). |
 | Cherry-pick source | `zilm/pq-dc-yolo` at `0427f1c10c`, on master `bda22420b4` (53 commits behind the base). Its plan and status are `docs/pqdc/` on that branch. |
@@ -766,7 +775,7 @@ Fast confirmation is refused on PQ in version 1 (M1); its PQ changes (core-only 
 - **No process-wide crypto switch** (as `pq-dc-yolo` 5.11). Whoever checks a signature is given an `XmssSignatureVerifier` (`LEAN_XMSS` or `NOOP`, from A2), the way `BLSSignatureVerifier` is passed. `SpecLogicPq` is given its verifier when the `Spec` is built; `SpecFactory` always passes the real one; tests name theirs.
 - **Reference tests** set the verifier from the vector's signature setting **[verify]** how `pq` vectors mark real and stub XMSS signatures (the spec's `xmss_active`, `STUB_SIGNATURE` of `0x11` bytes).
 - **Batching:** XMSS has none. A block carries up to 1,024 signatures (minimal 128). Verification runs on the existing signature-verification executor, in parallel, behind the verified-signature cache (5.8). Measured in S1 on lean-pq 0.24.0-beta.1 (this machine, one thread): a verification takes about 14 µs, so a full block's 1,152 take about 16 ms on one core; a signature takes about 27 ms to make. On 0.23.0-beta.3 (A8) they were 12 µs and 25 ms.
-- On a PQ network the node calls `LeanPq.setup` at startup and logs `LeanPq.protocolVersion()`.
+- On a PQ network the node calls `LeanPq.setup` at startup and logs `LeanPq.protocolVersion()`. (Not since V14: `eth-xmss-vrf` has neither.)
 - The devnet's key tool measured leanVM 0.24 on an Apple M5 Max (`eth2-val-tools` PR #4, README):
   - leanXMSS on one core: 1.25 s for 2^16 leaves and 4.9 s for 2^18. A full key would take about 22 h, extrapolated.
   - On the GPU (Metal): a full leanXMSS key in about 17 min, extrapolated. A full VRF tree in 8.4 s, or 1.9 min on 18 CPU threads.
@@ -806,7 +815,7 @@ Fast confirmation is refused on PQ in version 1 (M1); its PQ changes (core-only 
     - it refuses to start if the key built over 0:65535 is not the keystore's `pubkey`.
 
     The key manager API, the slashing protection export and the key cache's file name show the placeholder.
-- **XMSS key range.** A full key (2^32 leaves) takes about 20 hours to build on one core (60,600 leaves a second on lean-pq 0.23.0-beta.3; a pruned key of 2^20 leaves takes 17 s and caches in 18 KB; 5.9 for 0.24). A pruned key has a different public key from the full key of its seed, so the range is part of the key. The devnet's key tool takes the ranges as parameters of the network (`--xmss-leaves`, `--vrf-slots`, `first:last` or `full`), records them in `<name>.json`, and signs the registration's proof of possession at the first leaf of the range. orb-devnet-0's genesis uses XMSS leaves 0:65535 and VRF slots 0:1048575 (ethPandaOps, 2026-12-16; also `ethereum-package`'s defaults). These are the ranges `pq-fast-yolo`'s devnet keys already use. The spec's test keys use `[2^15 − 2^9, 2^15 + 2^9)`.
+- **XMSS key range.** A full key (2^32 leaves) takes about 20 hours to build on one core (60,600 leaves a second on lean-pq 0.23.0-beta.3; a pruned key of 2^20 leaves takes 17 s and caches in 18 KB; 5.9 for 0.24). A pruned key has a different public key from the full key of its seed, so the range is part of the key. The devnet's key tool takes the ranges as parameters of the network (`--xmss-leaves`, `--vrf-slots`, `first:last` or `full`), records them in `<name>.json`, and signs the registration's proof of possession at the first leaf of the range. orb-devnet-0's genesis uses XMSS leaves 0:65535 and VRF slots 0:1048575 (ethPandaOps, 2026-12-16; also `ethereum-package`'s defaults). These are the ranges `pq-fast-yolo`'s devnet keys already use. The spec's test keys use `[2^15 − 2^9, 2^15 + 2^9)`. Since leanVM 0.26 and `eth-xmss-vrf` a key is only ever over the leaves `0` to `2^n − 1`, and the spec's test keys over `0` to `1023` (V14).
 - **VRF tree.** Depth 32, SHAKE256. A full tree takes about 16 minutes on one core (lean-pq 0.23.0-beta.3; about 17 on 0.24, 5.9) and caches in 2.4 MB; a proof from it takes about 0.05 ms. A8 checked that lean-pq's tree is the spec's. A pruned VRF tree has another root, so the tree is pruned exactly as the network's key tool prunes it (`--vrf-slots`), and not otherwise.
 - **Interop keys:** the spec's test-key scheme (seed from the index, pruned range above), so Teku's tests can build the genesis states and blocks the spec builds (F8). Prysm and Lodestar take interop keys from an ERC-8517 mnemonic instead. For M4, `pq-fast-yolo` gives interop validator i account i's seeds (`--Xinterop-pq-mnemonic-file`), and `teku genesis mock --Xpq-mnemonic-file` writes their genesis.
 - **Caches:** the XMSS key cache (A3) and the VRF tree cache (A4), saved next to the key on first build.
@@ -1364,6 +1373,13 @@ orb-devnet-1 starts with every fork at genesis, Izar (PQ with orbit, consensus-s
 **V11 · Interop with pq-silver.** Done on 2026-12-23, locally without Kurtosis: silver's `orb-devnet-1` follows Teku through Heze and Izar and both finalize epoch 7 on the same checkpoint (status page). It found `c870e804ed`.
 **V12 · Izar at genesis.** Done on 2026-12-24: the genesis cases checked, and runs from the devnet's genesis tools with silver, geth and Lodestar (status page). `interop/run.sh` runs it in Docker. It found `e2485482cc`.
 **V13 · consensus-specs v1.7.3.** Done on 2026-12-24: the configurable EIP-8560 epoch, no voluntary exit or sweep threshold requests (U8's conversion goes with them), Izar's signature-count check on gossip blocks and the attestation data checks before packing. Every Fulu, Gloas, Heze and Izar vector passes, and Teku finalizes with silver, Nimbus, Lodestar and Prysm at v1.7.3 (status page).
+**V14 · Switch from `lean-pq` to `eth-xmss-vrf`.** Done on 2026-12-29 (decision 5). `lean-pq` 0.25.0 goes, and `infrastructure/xmss` wraps `eth-xmss-vrf` 0.3.0.
+- **Same bytes.** Public keys, tree caches, signatures, VRF roots and proofs equal `lean-pq` 0.25.0's for every size tried (1 to 2^16 leaves, seven slot ranges), and each library verifies the other's, on macOS arm64 and Linux arm64 and x86_64. Tests pin a cache of each kind that 0.25 wrote.
+- **Leaves.** `--xmss-leaves` refuses a range that is not `0` to `2^n − 1`. VRF slots can still be any range.
+- **Key building.** A build now uses every core, so `PqKeyFactory` builds one key at a time (keys still load from caches in parallel). It takes about 1.7 times the CPU: 37 s for 2^20 leaves, which is 2.8 s on 14 cores (21 s on one core before).
+- **Test keys.** `PqTestKeys` are now the spec's own, so the genesis known answers are plain v1.7.3 pyspec's, without swapping in 0.25 keys.
+- **Speed**, one thread, Apple M-series: signing 38 ms (27 before), verifying 0.019 ms (0.014), a VRF proof 0.25 ms (0.41), verifying one 0.009 ms (the same). A full block's 1,152 signatures take about 22 ms on one core (16). eth-xmss-vrf PR 73 should make building and signing faster.
+- **Next:** refuse to sign when a key's leaf counter is missing. Today a lost counter starts the key again at its first leaves, which reuses them.
 
 ### Phase O. Deferred
 
@@ -1383,7 +1399,7 @@ O1 runs before M, right after J3 (3.7). The others are deferred.
 ## 8. Risks and open questions
 
 1. **Spec churn.** `pq-orbit` took 74 commits in its first two days, and 240 more (117 merges) from `60cdd0746` to `eda0e51e` in four. Every vector run names its commit, so a re-pin shows up as failing vectors. Re-read `git diff <old> <new> -- specs/_features/pq specs/heze configs presets` before each re-pin, and update 4 first. The orb-devnet-0 page calls `eda0e51e` tentative, and five consensus-specs drafts on attestation inclusion and orbit rewards (5991–5994) and one on registration consolidations (5989) are waiting (3.7).
-2. **160 bits on a beta.** The spec and `lean-pq` moved on 2026-12-15 (phase S), but on leanVM's pre-release `bindings-v0.24.0-beta.1`; the final release is on the devnet's checklist. A final release with other bytes would change every key, signature and known answer again. The sizes are pinned by tests and kept in constants. leanXMSS itself is under audit and "may change for security reasons" (4.10).
+2. **A young crypto library.** `eth-xmss-vrf` was started on 2026-12-23, and 0.2.0 broke 0.1.0's API. A release with other bytes would change every key, so a bump must pass the known answers and the pinned leanVM 0.25 caches (V14). leanXMSS itself is under audit. The risk before V14: **160 bits on a beta.** The spec and `lean-pq` moved on 2026-12-15 (phase S), but on leanVM's pre-release `bindings-v0.24.0-beta.1`; the final release is on the devnet's checklist. A final release with other bytes would change every key, signature and known answer again. The sizes are pinned by tests and kept in constants. leanXMSS itself is under audit and "may change for security reasons" (4.10).
 3. **Genesis agreement.** Settled in the spec: `initialize_attesting_sets` (5.13). What is left is that the genesis tool and Prysm compute it the same way, checked by genesis roots before M1.
 4. **Other clients move fast.** Prysm's `orb-devnet-0`, Lodestar's `nflaig/orb-devnet-0-impl` and Lighthouse's `pq-fast` follow `pq-orbit` (3.4, 3.7), each at its own commit. M4's interop needs them and Teku at one pin. Their presets can differ from the spec's: Lodestar's minimal orbit cap is 32, not 16.
 5. **Key ranges.** Pruned XMSS keys and any pruned VRF tree change the public values; the key tool, the genesis tool and the validator client must use the same ranges. orb-devnet-0's are XMSS leaves 0:65535 and VRF slots 0:1048575, which ethPandaOps gave on 2026-12-16 but its page does not state (5.10).
@@ -1440,9 +1456,9 @@ git -C <scratch>/cs-orbit fetch origin pq-orbit
 git -C <scratch>/cs-orbit diff eda0e51e origin/pq-orbit -- \
   specs/_features/pq specs/heze configs presets pyproject.toml
 
-# The lean-pq a version publishes, and its API against the one in use
-curl -s https://repo1.maven.org/maven2/io/github/crate-crypto/lean-pq/maven-metadata.xml
-javap -cp lean-pq-<version>.jar -public org.ethereum.leanpq.LeanPq org.ethereum.leanpq.XmssSecretKey org.ethereum.leanpq.VrfKey
+# The eth-xmss-vrf versions published, and a version's API against the one in use
+curl -s https://ethereum.github.io/eth-xmss-vrf/maven/org/ethereum/eth-xmss-vrf/maven-metadata.xml
+javap -cp eth-xmss-vrf-<version>.jar -public org.ethereum.ethxmssvrf.EthXmssVrf org.ethereum.ethxmssvrf.XmssSecretKey org.ethereum.ethxmssvrf.VrfSecretKey
 
 # Cherry-pick from pq-dc-yolo, then drop a file the pick should not bring
 git cherry-pick -x 4399c7cd46

@@ -108,7 +108,7 @@ class GenesisStateBuilderPqInteropTest {
   @Test
   void registersTheKeysOverTheGivenRanges() {
     final PqKeyRanges ranges =
-        new PqKeyRanges(PqKeyRange.of(100, 4_195), PqKeyRange.of(5_000, 9_095));
+        new PqKeyRanges(PqKeyRange.of(0, 4_095), PqKeyRange.of(5_000, 9_095));
     final int validatorCount = spec.getGenesisSpecConfig().getSlotsPerEpoch();
     final BeaconState genesis =
         new GenesisStateBuilder()

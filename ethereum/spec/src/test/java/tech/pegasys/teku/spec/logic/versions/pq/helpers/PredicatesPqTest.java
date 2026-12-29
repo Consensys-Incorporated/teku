@@ -119,7 +119,7 @@ class PredicatesPqTest {
     final UInt64 slot = UInt64.valueOf(9);
     final List<Bytes> proof = PqTestVrfTrees.getProof(0, slot);
     assertThat(predicates.isValidVrfProof(state, 0, slot, proof)).isTrue();
-    // lean-pq agrees
+    // eth-xmss-vrf agrees
     assertThat(Vrf.verify(PqTestVrfTrees.getRoot(0), slot, proof)).isTrue();
   }
 
@@ -151,7 +151,7 @@ class PredicatesPqTest {
   }
 
   @Test
-  void vrfProofsAgreeWithLeanPqAcrossSlots() {
+  void vrfProofsAgreeWithEthXmssVrfAcrossSlots() {
     final Bytes root = PqTestVrfTrees.getRoot(3);
     for (final long slot : new long[] {0, 1, 2, 255, 4096, 65535}) {
       final List<Bytes> proof = PqTestVrfTrees.getProof(3, UInt64.valueOf(slot));

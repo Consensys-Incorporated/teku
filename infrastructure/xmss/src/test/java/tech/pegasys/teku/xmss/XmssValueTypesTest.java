@@ -18,7 +18,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
-import org.ethereum.leanpq.LeanPq;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
@@ -33,12 +32,6 @@ class XmssValueTypesTest {
     assertThat(XmssConstants.SEED_SIZE).isEqualTo(32);
     // VRFRoot and the parts of a VRFProof are Bytes40
     assertThat(Vrf.NODE_SIZE).isEqualTo(40);
-  }
-
-  @Test
-  void leanPqShouldBeTheSpecsRelease() {
-    // leanVM bindings-v0.25.0 reports protocol version 12; 0.24.0b1 reported 9
-    assertThat(LeanPq.protocolVersion()).isEqualTo(12);
   }
 
   @Test

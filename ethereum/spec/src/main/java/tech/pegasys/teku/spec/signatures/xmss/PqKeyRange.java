@@ -16,6 +16,7 @@ package tech.pegasys.teku.spec.signatures.xmss;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
+import tech.pegasys.teku.xmss.Xmss;
 
 /**
  * The leaves of a leanXMSS key, or the slots of a VRF tree, that a network's keys are built over:
@@ -63,6 +64,18 @@ public record PqKeyRange(UInt64 first, UInt64 last) {
     } catch (final NumberFormatException e) {
       throw new IllegalArgumentException("Expected first:last or " + FULL + " but got " + value, e);
     }
+  }
+
+  /**
+   * Parses the leaves of a leanXMSS key, which are always 0 to 2^n - 1. The slots of a VRF tree can
+   * be any range.
+   *
+   * @throws IllegalArgumentException unless {@code value} is such a range, or {@code full}
+   */
+  public static PqKeyRange parseXmssLeaves(final String value) {
+    final PqKeyRange leaves = parse(value);
+    Xmss.checkLeafRange(leaves.first(), leaves.last());
+    return leaves;
   }
 
   @Override

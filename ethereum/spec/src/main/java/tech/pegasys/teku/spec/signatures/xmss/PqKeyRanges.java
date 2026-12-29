@@ -23,8 +23,8 @@ public record PqKeyRanges(PqKeyRange xmssLeaves, PqKeyRange vrfSlots) {
 
   /**
    * 2^16 leaves, about 9 days of 12-second slots at a signature a slot, and 2^20 slots, about 145
-   * days of them. On one core a key of 2^16 leaves takes about 1.3 seconds to build, and one of
-   * 2^20 leaves about 21 seconds.
+   * days of them. A key of 2^16 leaves takes about 2.3 seconds of CPU time to build, and one of
+   * 2^20 leaves about 37 seconds, spread over every core.
    */
   public static final PqKeyRanges DEFAULT =
       new PqKeyRanges(PqKeyRange.of(0, (1L << 16) - 1), PqKeyRange.of(0, (1L << 20) - 1));

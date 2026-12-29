@@ -349,6 +349,14 @@ allprojects {
 			url = "https://hyperledger.jfrog.io/artifactory/besu-maven/"
 			content { includeGroupByRegex('org\\.hyperledger\\.besu($|\\..*)') }
 		}
+		// eth-xmss-vrf is only published to its own repository. It handles validators' signing keys,
+		// so take it from nowhere else, even if another repository comes to have that name.
+		exclusiveContent {
+			forRepository {
+				maven { url = "https://ethereum.github.io/eth-xmss-vrf/maven" }
+			}
+			filter { includeModule('org.ethereum', 'eth-xmss-vrf') }
+		}
 	}
 
 	dependencies {

@@ -31,6 +31,7 @@ import picocli.CommandLine.Option;
 import tech.pegasys.teku.cli.converter.GraffitiConverter;
 import tech.pegasys.teku.cli.converter.OptionalIntConverter;
 import tech.pegasys.teku.cli.converter.PqKeyRangeConverter;
+import tech.pegasys.teku.cli.converter.XmssLeavesConverter;
 import tech.pegasys.teku.config.TekuConfiguration;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
@@ -214,8 +215,8 @@ public class ValidatorOptions {
       paramLabel = "<first:last|full>",
       description =
           "On a PQ network, the leaves the validators' leanXMSS keys are built over, as the"
-              + " network's keys were generated (eth2-val-tools pq-keys --xmss-leaves)",
-      converter = PqKeyRangeConverter.class,
+              + " network's keys were generated (eth2-val-tools pq-keys --xmss-leaves): always 0 to 2^n - 1",
+      converter = XmssLeavesConverter.class,
       showDefaultValue = Visibility.ALWAYS,
       arity = "1")
   private PqKeyRange xmssLeaves = PqKeyRanges.DEFAULT.xmssLeaves();

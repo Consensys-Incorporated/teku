@@ -156,10 +156,11 @@ class PublishedXmssCachesTest {
 
   @Test
   void refusesARecordOverOtherLeaves() throws IOException {
-    // As many bottom trees as the network's leaves, so the record has their size
-    final PqKeyRange otherLeaves = PqKeyRange.of(2048, 4095);
+    // One bottom tree, as the network's leaves have, so the record has their size
+    final PqKeyRange networkLeaves = PqKeyRange.of(0, 1023);
+    final PqKeyRange otherLeaves = PqKeyRange.of(0, 511);
     assertThat(XmssSigningKey.cacheSize(otherLeaves.first(), otherLeaves.last()))
-        .isEqualTo(RECORD_SIZE);
+        .isEqualTo(XmssSigningKey.cacheSize(networkLeaves.first(), networkLeaves.last()));
     final Bytes otherRecord;
     final XmssPublicKey otherPublicKey;
     try (XmssSigningKey key =
@@ -167,7 +168,8 @@ class PublishedXmssCachesTest {
       otherRecord = key.cacheToBytes();
       otherPublicKey = key.getPublicKey();
     }
-    final PublishedXmssCaches caches = new PublishedXmssCaches(file(otherRecord).toUri(), RANGES);
+    final PublishedXmssCaches caches =
+        new PublishedXmssCaches(file(otherRecord).toUri(), RANGES.withXmssLeaves(networkLeaves));
 
     assertThat(caches.load(0, SECRET_KEYS.get(0), otherPublicKey)).isEmpty();
   }

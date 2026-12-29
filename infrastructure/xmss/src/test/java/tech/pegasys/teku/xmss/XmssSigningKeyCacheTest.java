@@ -22,6 +22,7 @@ import org.apache.tuweni.bytes.MutableBytes;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 /** Saving a signing key's tree and loading the key from it. */
@@ -31,8 +32,8 @@ class XmssSigningKeyCacheTest {
       XmssSecretKey.fromBytes(Bytes32.fromHexString("0x" + "07".repeat(32)));
   private static final Bytes MESSAGE =
       Bytes.fromHexString("0x" + "ab".repeat(XmssConstants.MESSAGE_SIZE));
-  private static final UInt64 FIRST_LEAF = UInt64.valueOf(1000);
-  private static final UInt64 LAST_LEAF = UInt64.valueOf(1999);
+  private static final UInt64 FIRST_LEAF = UInt64.ZERO;
+  private static final UInt64 LAST_LEAF = UInt64.valueOf(2047);
 
   private static XmssSigningKey builtKey;
   private static XmssPublicKey publicKey;
@@ -66,6 +67,28 @@ class XmssSigningKeyCacheTest {
   }
 
   @Test
+  void loadsTheCacheThatLeanVm025Wrote() {
+    // Made with lean-pq 0.25.0, as orb-devnet-1's keys and the caches nodes saved before
+    // eth-xmss-vrf were
+    final XmssPublicKey leanVmPublicKey =
+        XmssPublicKey.fromHexString(
+            "591957a7f64ae94411299c4a8272945053909c48b4a188539d81f604217242a5f2416fa021487790");
+    final Bytes leanVmCache =
+        Bytes.fromHexString(
+            "00000000ff070000ebcdaa8a4acb3a0bdf7095ecbc98c3ebf46b6361df2d1e2800870f3f5cd1c8eae3ac0bc72a4c5cd3");
+
+    assertThat(publicKey).isEqualTo(leanVmPublicKey);
+    assertThat(cache).isEqualTo(leanVmCache);
+    try (XmssSigningKey loaded =
+        Xmss.loadSigningKey(SECRET_KEY, leanVmPublicKey, leanVmCache).orElseThrow()) {
+      assertThat(Hash.sha256(loaded.sign(UInt64.valueOf(1500), MESSAGE).toBytes()))
+          .isEqualTo(
+              Bytes32.fromHexString(
+                  "129f4bfd9a75a2dfbbe5c90248d75e8be626d89ff2e9eb4f3bfb29e4841b4a27"));
+    }
+  }
+
+  @Test
   void cacheOnlyLoadsForItsPublicKeyAndSeed() {
     final XmssPublicKey otherPublicKey = XmssPublicKey.fromBytes(publicKey.toBytes().not());
     assertThat(Xmss.loadSigningKey(SECRET_KEY, otherPublicKey, cache)).isEmpty();
@@ -76,7 +99,7 @@ class XmssSigningKeyCacheTest {
 
   @Test
   void cacheOfAnotherRangeDoesNotLoad() {
-    try (XmssSigningKey other = Xmss.loadSigningKey(SECRET_KEY, FIRST_LEAF, LAST_LEAF.plus(1))) {
+    try (XmssSigningKey other = Xmss.loadSigningKey(SECRET_KEY, FIRST_LEAF, UInt64.valueOf(4095))) {
       assertThat(Xmss.loadSigningKey(SECRET_KEY, publicKey, other.cacheToBytes())).isEmpty();
     }
   }
@@ -95,23 +118,12 @@ class XmssSigningKeyCacheTest {
   @Test
   void cacheSizeIsTheSizeOfTheCache() {
     final long bottomTree = XmssSigningKey.CACHE_BOTTOM_TREE_LEAVES;
-    final List<List<Long>> ranges =
-        List.of(
-            List.of(0L, 0L),
-            List.of(0L, bottomTree - 1),
-            List.of(0L, bottomTree),
-            List.of(bottomTree - 1, bottomTree),
-            List.of(5L, 3000L),
-            List.of(bottomTree, 4 * bottomTree - 1),
-            List.of(1000L, 1999L),
-            List.of(0L, 65535L),
-            List.of(0xFFFFFFFFL - 10, 0xFFFFFFFFL));
-    for (final List<Long> range : ranges) {
-      final UInt64 first = UInt64.valueOf(range.get(0));
-      final UInt64 last = UInt64.valueOf(range.get(1));
-      try (XmssSigningKey key = Xmss.loadSigningKey(SECRET_KEY, first, last)) {
-        assertThat(XmssSigningKey.cacheSize(first, last))
-            .describedAs("leaves %s:%s", first, last)
+    for (final long leaves :
+        List.of(1L, 2L, bottomTree / 2, bottomTree, 2 * bottomTree, 4 * bottomTree, 65536L)) {
+      final UInt64 last = UInt64.valueOf(leaves - 1);
+      try (XmssSigningKey key = Xmss.loadSigningKey(SECRET_KEY, UInt64.ZERO, last)) {
+        assertThat(XmssSigningKey.cacheSize(UInt64.ZERO, last))
+            .describedAs("%s leaves", leaves)
             .isEqualTo(key.cacheToBytes().size());
       }
     }

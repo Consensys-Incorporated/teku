@@ -112,7 +112,7 @@ On a PQ network the validator client derives each validator's PQ keys from its B
 - XMSS seed `sha256("leanxmss-seed" ‖ sk)`, a key over the leaves of `--xmss-leaves`, by default `0:65535`;
 - VRF seed `sha256("vrf-seed" ‖ sk)`, a tree over the slots of `--vrf-slots`, by default `0:1048575`.
 
-Both take `first:last`, both included, or `full`, as eth2-val-tools `pq-keys`, Prysm and Lighthouse take them. The genesis must hold the keys and VRF roots of those same ranges: a pruned key's public key and a pruned tree's root depend on the range. Teku's interop genesis and `teku genesis mock` use the same flags. On one core a key of 2^16 leaves takes about 1.3 s to build and one of 2^20 leaves about 21 s; the validator client builds 4 at a time at most, and caches each.
+Both take `first:last`, both included, or `full`, as eth2-val-tools `pq-keys`, Prysm and Lighthouse take them. The leaves are always `0` to `2^n − 1`, the only keys `eth-xmss-vrf` builds; Teku refuses other ranges, such as `16:65535`. The slots can be any range. The genesis must hold the keys and VRF roots of those same ranges: a pruned key's public key and a pruned tree's root depend on the range. Teku's interop genesis and `teku genesis mock` use the same flags. A key of 2^16 leaves takes about 2.3 s of CPU time to build and one of 2^20 leaves about 37 s (Apple M-series), spread over every core: 0.2 s and 2.8 s on 14 of them. The validator client builds one at a time and caches each. The library has no setting for fewer cores, so a node that is still building keys has little CPU left for anything else.
 
 ### ERC-8519 keystores
 
@@ -125,7 +125,7 @@ For a genesis built by eth-beacon-genesis (ethereum-package, egg), give `--valid
 
 The keystore's checksum is `sha256(dk[32:64] ‖ cipher message)`, as eth2-val-tools and Lodestar compute it.
 
-Building 2^20-leaf keys on a first start takes hours for a node of 1,000 validators: after the #12004 fix was deployed, orb-devnet-0's Teku nodes took 1 to 3 hours, with no duties until the last key had loaded. Give Teku the network's published key caches instead, with the hidden `--xmss-cache-url=<URL or path>` (also `--Xvalidators-pq-xmss-cache-url`), as ethereum-package's `xmss_cache_url` names them and Lighthouse and Lodestar load them:
+Building 2^20-leaf keys on a first start takes hours for a node of 1,000 validators: after the #12004 fix was deployed, orb-devnet-0's Teku nodes took 1 to 3 hours, with no duties until the last key had loaded. (That was with `lean-pq`; `eth-xmss-vrf` 0.3.0 needs about 1.7 times the CPU.) Give Teku the network's published key caches instead, with the hidden `--xmss-cache-url=<URL or path>` (also `--Xvalidators-pq-xmss-cache-url`), as ethereum-package's `xmss_cache_url` names them and Lighthouse and Lodestar load them:
 
 - the file holds one leanXMSS cache per account of the keys' mnemonic, in account order, each the size of a cache over `--xmss-leaves` (20,488 bytes for 2^20 leaves: 8 bytes, then 20 per bottom tree of 1,024 leaves);
 - a keystore's `path` (`m/5326/3600/<chain id>/0/<account>`) names its account, and Teku reads that record by an HTTP range request for its block of 64 accounts, which keys loading in parallel share (about 1.4 s a block from `pq-keys.ethpandaops.io`), or from a local file;

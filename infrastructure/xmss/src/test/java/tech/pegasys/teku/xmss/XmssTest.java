@@ -148,13 +148,10 @@ class XmssTest {
 
   @Test
   void shouldRefuseALeafOutsideItsLeaves() {
-    final UInt64 first = firstLeaf.plus(100);
-    final UInt64 last = firstLeaf.plus(131);
-    try (XmssSigningKey key = Xmss.loadSigningKey(secretKey, first, last)) {
-      assertThat(Xmss.verify(key.getPublicKey(), message, key.sign(first, message))).isTrue();
+    final UInt64 last = UInt64.valueOf(31);
+    try (XmssSigningKey key = Xmss.loadSigningKey(secretKey, UInt64.ZERO, last)) {
+      assertThat(Xmss.verify(key.getPublicKey(), message, key.sign(UInt64.ZERO, message))).isTrue();
       assertThat(Xmss.verify(key.getPublicKey(), message, key.sign(last, message))).isTrue();
-      assertThatThrownBy(() -> key.sign(first.minus(1), message))
-          .isInstanceOf(IllegalArgumentException.class);
       assertThatThrownBy(() -> key.sign(last.plus(1), message))
           .isInstanceOf(IllegalArgumentException.class);
     }
@@ -163,7 +160,7 @@ class XmssTest {
   @Test
   void publicKeyDependsOnTheLeavesTheKeyIsBuiltOver() {
     // Why a validator's range is fixed before its key is registered
-    try (XmssSigningKey shorter = Xmss.loadSigningKey(secretKey, firstLeaf, lastLeaf.minus(1))) {
+    try (XmssSigningKey shorter = Xmss.loadSigningKey(secretKey, firstLeaf, UInt64.valueOf(511))) {
       assertThat(shorter.getPublicKey()).isNotEqualTo(publicKey);
       assertThat(Xmss.verify(publicKey, message, shorter.sign(leafIndex, message))).isFalse();
     }
@@ -204,6 +201,26 @@ class XmssTest {
   void shouldRejectLeavesInTheWrongOrder() {
     assertThatThrownBy(() -> Xmss.loadSigningKey(secretKey, lastLeaf, firstLeaf))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void shouldOnlyBuildKeysOverTheirFirstLeavesAndAPowerOfTwoOfThem() {
+    for (final List<Long> range :
+        List.of(List.of(1L, 1L), List.of(16L, 31L), List.of(0L, 2L), List.of(0L, 1024L))) {
+      final UInt64 first = UInt64.valueOf(range.get(0));
+      final UInt64 last = UInt64.valueOf(range.get(1));
+      assertThatThrownBy(() -> Xmss.loadSigningKey(secretKey, first, last))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage(
+              "A leanXMSS key is built over the leaves 0 to 2^n - 1, such as 0:1048575, not over"
+                  + " %s:%s",
+              first, last);
+      assertThatThrownBy(() -> Xmss.checkLeafRange(first, last))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+    // A key of one leaf, and a full one
+    Xmss.checkLeafRange(UInt64.ZERO, UInt64.ZERO);
+    Xmss.checkLeafRange(UInt64.ZERO, XmssConstants.MAX_LEAF_INDEX);
   }
 
   @Test

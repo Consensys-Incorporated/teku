@@ -27,18 +27,17 @@ import tech.pegasys.teku.xmss.XmssSignature;
 import tech.pegasys.teku.xmss.XmssSigningKey;
 
 /**
- * The spec's test keys (helpers/keys.py of consensus-specs {@code pq-orbit}).
+ * The spec's test keys (helpers/keys.py of consensus-specs v1.7.3).
  *
  * <p>Validator {@code i} has the BLS test secret key {@code i + 1}, and signs with the XMSS key
  * whose seed is that secret key as 32 big-endian bytes. The spec's tests build each XMSS key over
- * the leaves {@code [2^15 - 2^9, 2^15 + 2^9)} only, which gives it its public key, and sign at leaf
- * {@code 2^15}. Builder {@code i} has the BLS test secret key {@code 2^15 + i + 1} and signs with
- * the XMSS key of validator {@code 512 + i}.
+ * its first {@code 2^10} leaves only, which gives it its public key. Builder {@code i} has the BLS
+ * test secret key {@code 2^15 + i + 1} and signs with the XMSS key of validator {@code 512 + i}.
  */
 public final class PqTestKeys {
-  public static final UInt64 FIRST_LEAF = UInt64.valueOf((1L << 15) - (1L << 9));
-  public static final UInt64 LAST_LEAF = UInt64.valueOf((1L << 15) + (1L << 9) - 1);
-  public static final UInt64 SIGNING_LEAF = UInt64.valueOf(1L << 15);
+  public static final UInt64 FIRST_LEAF = UInt64.ZERO;
+  public static final UInt64 LAST_LEAF = UInt64.valueOf((1L << 10) - 1);
+  private static final UInt64 SIGNING_LEAF = UInt64.ZERO;
   public static final int BUILDER_XMSS_KEY_OFFSET = 512;
   private static final long BUILDER_BLS_SECRET_KEY_OFFSET = 1L << 15;
 
@@ -59,8 +58,8 @@ public final class PqTestKeys {
   }
 
   /**
-   * The signature of validator {@code validatorIndex} over {@code message}, at leaf 2^15. Every
-   * signature is at that leaf, as in the spec's tests: consensus never checks a leaf's reuse.
+   * The signature of validator {@code validatorIndex} over {@code message}, at the key's first
+   * leaf. Every signature is at that leaf: consensus never checks a leaf's reuse.
    */
   public static XmssSignature sign(final int validatorIndex, final Bytes message) {
     return SIGNATURES.computeIfAbsent(

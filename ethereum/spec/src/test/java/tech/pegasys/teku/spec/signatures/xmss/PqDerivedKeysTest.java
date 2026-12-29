@@ -29,9 +29,9 @@ class PqDerivedKeysTest {
   private static final Bytes32 XMSS_SEED = Bytes32.repeat((byte) 0x11);
   private static final Bytes32 VRF_SEED = Bytes32.repeat((byte) 0x22);
 
-  // Neither starts at 0 nor ends at a power of 2, and both are small enough to build fast
+  // Small enough to build fast. The slots neither start at 0 nor end at a power of 2
   private static final PqKeyRanges OTHER_RANGES =
-      new PqKeyRanges(PqKeyRange.of(100, 4_195), PqKeyRange.of(5_000, 9_095));
+      new PqKeyRanges(PqKeyRange.of(0, 4_095), PqKeyRange.of(5_000, 9_095));
 
   @Test
   void buildsTheXmssKeyWhosePublicKeyGenesisRegisters() {
@@ -47,8 +47,8 @@ class PqDerivedKeysTest {
   @Test
   void buildsTheXmssKeyOverTheConfiguredLeaves() {
     try (XmssSigningKey key = PqDerivedKeys.buildXmssKey(XMSS_SEED, OTHER_RANGES)) {
-      assertThat(key.getFirstLeafIndex()).isEqualTo(UInt64.valueOf(100));
-      assertThat(key.getLastLeafIndex()).isEqualTo(UInt64.valueOf(4_195));
+      assertThat(key.getFirstLeafIndex()).isEqualTo(UInt64.ZERO);
+      assertThat(key.getLastLeafIndex()).isEqualTo(UInt64.valueOf(4_095));
       assertThat(key.getPublicKey())
           .isEqualTo(PqDerivedKeys.xmssPublicKey(XMSS_SEED, OTHER_RANGES));
       assertThat(PqDerivedKeys.isOverXmssLeaves(key, OTHER_RANGES)).isTrue();
@@ -60,15 +60,15 @@ class PqDerivedKeysTest {
   }
 
   @Test
-  void isOverXmssLeavesOnlyForTheSameFirstAndLastLeaf() {
+  void isOverXmssLeavesOnlyForTheSameLeaves() {
     try (XmssSigningKey key = PqDerivedKeys.buildXmssKey(XMSS_SEED, OTHER_RANGES)) {
       assertThat(
               PqDerivedKeys.isOverXmssLeaves(
-                  key, OTHER_RANGES.withXmssLeaves(PqKeyRange.of(100, 4_196))))
+                  key, OTHER_RANGES.withXmssLeaves(PqKeyRange.of(0, 8_191))))
           .isFalse();
       assertThat(
               PqDerivedKeys.isOverXmssLeaves(
-                  key, OTHER_RANGES.withXmssLeaves(PqKeyRange.of(99, 4_195))))
+                  key, OTHER_RANGES.withXmssLeaves(PqKeyRange.of(0, 2_047))))
           .isFalse();
       // The VRF slots are not the key's concern
       assertThat(

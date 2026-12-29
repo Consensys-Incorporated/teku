@@ -97,8 +97,8 @@ class Erc8519ValidatorLoadingTest {
 
   @Test
   void theToolsAccountSeedGivesItsXmssKey() {
-    // eth2-val-tools' erc8519_test.go: the key of its account seed over the leaves 0:15, in
-    // leanVM 0.25's layout, P || root (0.24 put the root first)
+    // eth2-val-tools' erc8519_test.go: the key of its account seed over the leaves 0:15, made
+    // with leanVM 0.25
     final PqValidatorSeeds toolSeeds =
         Erc8517.validatorSeeds(
             Bytes32.fromHexString(
@@ -225,7 +225,8 @@ class Erc8519ValidatorLoadingTest {
                     cacheDir,
                     SYNC_RUNNER,
                     Optional.of(caches),
-                    ranges)));
+                    ranges,
+                    PqDerivedKeys::buildXmssKey)));
 
     verify(caches).load(eq(2L), any(), eq(XmssPublicKey.fromBytes(xmssPublicKey)));
     assertThat(validator.getPqKeys().orElseThrow().xmssSigner().getPublicKey().toBytes())

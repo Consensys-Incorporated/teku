@@ -17,19 +17,20 @@ import static com.google.common.base.Preconditions.checkArgument;
 
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
-import org.ethereum.leanpq.LeanPq;
-import org.ethereum.leanpq.LeanPqException;
+import org.ethereum.ethxmssvrf.EthXmssVrf;
+import org.ethereum.ethxmssvrf.EthXmssVrfException;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
-/** leanXMSS signing and verification, through the lean-pq bindings. */
+/** leanXMSS signing and verification, through the eth-xmss-vrf bindings. */
 public final class Xmss {
 
   private Xmss() {}
 
   /**
    * Builds {@code secretKey} over the leaves {@code firstLeafIndex} to {@code lastLeafIndex}, both
-   * included, for signing there. Building takes about a second for every 60,000 leaves, and the
-   * public key depends on the range. The caller must close the returned key.
+   * included, for signing there. They must be the leaves 0 to 2^n - 1 for some n ({@link
+   * #checkLeafRange}). Building hashes every leaf, on every core, and the public key depends on the
+   * range. The caller must close the returned key.
    */
   public static XmssSigningKey loadSigningKey(
       final XmssSecretKey secretKey, final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
@@ -62,13 +63,23 @@ public final class Xmss {
       final XmssPublicKey publicKey, final Bytes message, final XmssSignature signature) {
     checkMessage(message);
     try {
-      return LeanPq.xmssVerify(
+      return EthXmssVrf.xmssVerify(
           publicKey.toBytes().toArrayUnsafe(),
           message.toArrayUnsafe(),
           signature.toBytes().toArrayUnsafe());
-    } catch (final LeanPqException e) {
+    } catch (final EthXmssVrfException e) {
       return false;
     }
+  }
+
+  /**
+   * Checks that a key can be built over the leaves {@code firstLeafIndex} to {@code lastLeafIndex}:
+   * leanXMSS only has keys over their first 2^n leaves.
+   *
+   * @throws IllegalArgumentException if it can't
+   */
+  public static void checkLeafRange(final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
+    XmssSigningKey.logLifetime(firstLeafIndex, lastLeafIndex);
   }
 
   static void checkMessage(final Bytes message) {

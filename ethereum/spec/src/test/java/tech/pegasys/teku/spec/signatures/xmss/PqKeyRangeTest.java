@@ -56,6 +56,24 @@ class PqKeyRangeTest {
   }
 
   @Test
+  void parsesTheLeavesOfAnXmssKey() {
+    assertThat(PqKeyRange.parseXmssLeaves("0:1048575")).isEqualTo(PqKeyRange.of(0, 1_048_575));
+    assertThat(PqKeyRange.parseXmssLeaves("0:0")).isEqualTo(PqKeyRange.of(0, 0));
+    assertThat(PqKeyRange.parseXmssLeaves("full"))
+        .isEqualTo(new PqKeyRange(UInt64.ZERO, PqKeyRange.MAX_INDEX));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"16:65535", "0:65536", "0:2", "1:1", "65536:131071"})
+  void rejectsLeavesNoXmssKeyIsBuiltOver(final String value) {
+    assertThatThrownBy(() -> PqKeyRange.parseXmssLeaves(value))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "A leanXMSS key is built over the leaves 0 to 2^n - 1, such as 0:1048575, not over "
+                + value);
+  }
+
+  @Test
   void rejectsARangeThatEndsBeforeItStarts() {
     assertThatThrownBy(() -> PqKeyRange.parse("10:9"))
         .isInstanceOf(IllegalArgumentException.class)

@@ -32,8 +32,8 @@ GENESIS_DELAY=${GENESIS_DELAY:-300}
 SLOT_MS=${SLOT_MS:-12000}
 # the default ethereum-package mnemonic
 MNEMONIC="giant issue aisle success illegal bike spike question tent bar rely arctic volcano long crawl hungry vocal artwork sniff fantasy very lucky have athlete"
-# the ranges every client builds the keys over: Teku's defaults (0:1048575 leaves take about 21 s
-# a key on one core)
+# the ranges every client builds the keys over: Teku's defaults (0:1048575 leaves take about 37 s
+# of CPU time a key)
 XMSS_LEAVES=${XMSS_LEAVES:-0:65535}
 VRF_SLOTS=${VRF_SLOTS:-0:1048575}
 

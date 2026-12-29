@@ -38,9 +38,8 @@ import tech.pegasys.teku.xmss.Xmss;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
- * Known answers from create_genesis_state of consensus-specs v1.7.3 with Teku's test XMSS keys
- * ({@link PqTestKeys}, leanVM 0.25; the spec's are leanVM 0.26's): minimal Izar, 64 validators of
- * MIN_ACTIVATION_BALANCE and 8 builders.
+ * Known answers from create_genesis_state of consensus-specs v1.7.3 with its test XMSS keys ({@link
+ * PqTestKeys}): minimal Izar, 64 validators of MIN_ACTIVATION_BALANCE and 8 builders.
  */
 class GenesisStateBuilderPqTest {
   private static final Spec SPEC = TestSpecFactory.createMinimalPq();
@@ -61,7 +60,7 @@ class GenesisStateBuilderPqTest {
     assertThat(genesis.hashTreeRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x4701c0b625e66bd08e591f6dc76227d0d26b6c3fdd3ef18cf012229da1f0d157"));
+                "0x2ac1279561c663f07fc853c8638919902e637e11673d7558cc76008c0a18fe76"));
   }
 
   @Test
@@ -69,12 +68,12 @@ class GenesisStateBuilderPqTest {
     assertThat(genesis.getGenesisValidatorsRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x81d38bd8f828ce84805551116a358d6c563ffaf962a04056aca079fc11802054"));
+                "0xc4245cc49aa6121f7131bbdc1623d24f85017ed506ceac65e8bfea224648daa1"));
     final ValidatorPq first = (ValidatorPq) genesis.getValidators().get(0);
     assertThat(first.getXmssPublicKey())
         .isEqualTo(
             XmssPublicKey.fromHexString(
-                "0x2911692487572306935c0b40dfd959bfe2fa906c097c0cc96c9fe9d510b3dd47689da578d281341a"));
+                "0xa025ca32d70f9c2b88123139248bf8214b3b59b8142bf2a05dd1c3ed530ced00017404969bc43a96"));
     assertThat(first.getVrfRoot())
         .isEqualTo(
             Bytes.fromHexString(
@@ -85,7 +84,7 @@ class GenesisStateBuilderPqTest {
     assertThat(((ValidatorPq) genesis.getValidators().get(63)).getXmssPublicKey())
         .isEqualTo(
             XmssPublicKey.fromHexString(
-                "0xc6da0d886771642c9d33671ce9d2715819ca8437e60a5ba8820128f013ec83df5d205046356a1ba6"));
+                "0xfa08431be2892e16c039cf9e6dc938deef39a1f66468297ebaf74921244231f754304e280efabc46"));
   }
 
   @Test
@@ -95,7 +94,7 @@ class GenesisStateBuilderPqTest {
     assertThat(first.getXmssPublicKey())
         .isEqualTo(
             XmssPublicKey.fromHexString(
-                "0x3a490535ace3913a7331b160e53f83750bb7f8dc4259ea210bfe4221e44b9fb2d6c464d1466115e9"));
+                "0x0d871f8e2b6446b20512bced30da62285e0e9cb8fc88838c9da1f51380aa651550348afc61c34add"));
     assertThat(first.getExecutionAddress())
         .isEqualTo(Eth1Address.fromHexString("0xf3eb3ce92a74da7a0e7795a764d56c0bc3a65e9a"));
     assertThat(first.getBalance()).isEqualTo(UInt64.valueOf(2_000_000_000L));

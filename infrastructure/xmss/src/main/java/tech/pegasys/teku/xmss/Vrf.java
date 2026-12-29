@@ -15,11 +15,11 @@ package tech.pegasys.teku.xmss;
 
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
-import org.ethereum.leanpq.LeanPq;
-import org.ethereum.leanpq.LeanPqException;
+import org.ethereum.ethxmssvrf.EthXmssVrf;
+import org.ethereum.ethxmssvrf.EthXmssVrfException;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
-/** The spec's VRF proofs, checked through the lean-pq bindings. */
+/** The spec's VRF proofs, checked through the eth-xmss-vrf bindings. */
 public final class Vrf {
 
   // The spec's VRF_TREE_DEPTH: a tree has a leaf for each of 2^32 slots
@@ -44,11 +44,11 @@ public final class Vrf {
       return false;
     }
     try {
-      return LeanPq.vrfVerify(
+      return EthXmssVrf.vrfVerify(
           root.toArrayUnsafe(),
           slot.longValue(),
           Bytes.wrap(proof.toArray(Bytes[]::new)).toArrayUnsafe());
-    } catch (final LeanPqException e) {
+    } catch (final EthXmssVrfException e) {
       return false;
     }
   }

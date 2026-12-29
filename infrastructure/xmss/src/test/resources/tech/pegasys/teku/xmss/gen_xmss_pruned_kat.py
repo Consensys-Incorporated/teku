@@ -2,10 +2,10 @@
 Writes xmss_pruned_kat.json, a key and signature as the consensus-specs test helpers make them,
 next to this file. XmssTest builds the same key and expects the same bytes.
 
-Run it with a Python environment that has the consensus-specs package installed at the commit
-docs/pq-fast/pq-fast-plan.md pins, and pass that commit:
+Run it with a Python environment that has the consensus-specs package installed, and pass the
+package's release or commit:
 
-    python gen_xmss_pruned_kat.py <spec commit>
+    python gen_xmss_pruned_kat.py <spec release>
 """
 
 import json
@@ -15,9 +15,7 @@ from pathlib import Path
 from eth_consensus_specs.utils import xmss
 
 SEED = bytes.fromhex("07" * 32)
-FIRST_LEAF = xmss.TEST_KEY_FIRST_LEAF
-LAST_LEAF = xmss.TEST_KEY_FIRST_LEAF + xmss.TEST_KEY_LEAVES - 1
-LEAF_INDEX = FIRST_LEAF + 5
+LEAF_INDEX = 5
 # A signing root padded to 40 bytes, as compute_signing_root pads it
 MESSAGE = bytes(range(32, 64)) + bytes(8)
 
@@ -25,11 +23,11 @@ MESSAGE = bytes(range(32, 64)) + bytes(8)
 def main():
     xmss.xmss_active = True
     kat = {
-        "spec_commit": sys.argv[1],
+        "spec_version": sys.argv[1],
         "seed": SEED.hex(),
-        # The spec's test keys are pruned to these leaves
-        "first_leaf_index": FIRST_LEAF,
-        "last_leaf_index": LAST_LEAF,
+        # The spec's test keys are pruned to their first leaves
+        "first_leaf_index": 0,
+        "last_leaf_index": xmss.TEST_KEY_LEAVES - 1,
         "leaf_index": LEAF_INDEX,
         "message": MESSAGE.hex(),
         "pubkey": bytes(xmss.SkToPk(SEED)).hex(),

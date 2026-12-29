@@ -32,6 +32,11 @@ import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.MutableBytes;
 import org.junit.jupiter.api.Test;
@@ -54,6 +59,7 @@ import tech.pegasys.teku.spec.signatures.xmss.LocalXmssLeafCounters;
 import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
 import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
 import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
+import tech.pegasys.teku.spec.signatures.xmss.XmssLeafCounters;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.xmss.Vrf;
@@ -138,7 +144,7 @@ class PqKeyFactoryTest {
     final PqValidatorKeys first = factory().create(blsPublicKey, seeds);
     final Bytes cache = Bytes.wrap(Files.readAllBytes(cacheFile()));
     final PqKeyRanges otherRanges =
-        new PqKeyRanges(PqKeyRange.of(100, 4_195), PqKeyRange.of(5_000, 9_095));
+        new PqKeyRanges(PqKeyRange.of(0, 4_095), PqKeyRange.of(5_000, 9_095));
 
     // The cache is of this seed but over the default leaves
     final PqValidatorKeys other = factory(otherRanges).create(blsPublicKey, seeds);
@@ -157,7 +163,7 @@ class PqKeyFactoryTest {
     final XmssSignature signature =
         safeJoin(other.xmssSigner().signAttestationData(data, forkInfo));
     // The first of the key's leaves belongs to its registration
-    assertThat(signature.getLeafIndex()).isEqualTo(UInt64.valueOf(101));
+    assertThat(signature.getLeafIndex()).isEqualTo(UInt64.ONE);
     assertThat(
             XmssSignatureVerifier.LEAN_XMSS.verify(
                 other.xmssSigner().getPublicKey(),
@@ -340,9 +346,62 @@ class PqKeyFactoryTest {
     }
   }
 
+  @Test
+  void buildsOneKeyAtATimeWhenKeysLoadInParallel() throws Exception {
+    final int keyCount = 4;
+    final AtomicInteger building = new AtomicInteger();
+    final AtomicInteger mostAtOnce = new AtomicInteger();
+    final PqKeyFactory factory =
+        new PqKeyFactory(
+            spec,
+            slashingProtector,
+            mock(XmssLeafCounters.class),
+            cacheDir,
+            SYNC_RUNNER,
+            Optional.empty(),
+            PUBLISHED_RANGES,
+            (xmssSeed, ranges) -> {
+              mostAtOnce.accumulateAndGet(building.incrementAndGet(), Math::max);
+              try {
+                Thread.sleep(50);
+                return PqDerivedKeys.buildXmssKey(xmssSeed, ranges);
+              } catch (final InterruptedException e) {
+                throw new IllegalStateException(e);
+              } finally {
+                building.decrementAndGet();
+              }
+            });
+    final List<BLSKeyPair> keyPairs =
+        new MockStartValidatorKeyPairFactory().generateKeyPairs(0, keyCount);
+
+    try (ExecutorService executor = Executors.newFixedThreadPool(keyCount)) {
+      final List<Future<XmssPublicKey>> publicKeys = new ArrayList<>();
+      for (final BLSKeyPair keyPair : keyPairs) {
+        publicKeys.add(
+            executor.submit(
+                () ->
+                    factory
+                        .create(keyPair.getPublicKey(), seedsOf(keyPair))
+                        .xmssSigner()
+                        .getPublicKey()));
+      }
+      for (int i = 0; i < keyCount; i++) {
+        assertThat(publicKeys.get(i).get(30, TimeUnit.SECONDS))
+            .isEqualTo(
+                PqDerivedKeys.xmssPublicKey(seedsOf(keyPairs.get(i)).xmssSeed(), PUBLISHED_RANGES));
+      }
+    }
+
+    assertThat(mostAtOnce).hasValue(1);
+  }
+
   // Two bottom trees of leaves, so the keys are quick to build
   private static final PqKeyRanges PUBLISHED_RANGES =
       new PqKeyRanges(PqKeyRange.of(0, 2047), PqKeyRange.of(0, 1023));
+
+  private static PqValidatorSeeds seedsOf(final BLSKeyPair keyPair) {
+    return PqValidatorSeeds.deriveFromBlsSecretKey(keyPair.getSecretKey().toBytes());
+  }
 
   private record PublishedKeyFile(Path file, XmssPublicKey publicKey, Bytes record) {}
 
@@ -381,7 +440,8 @@ class PqKeyFactoryTest {
         cacheDir,
         SYNC_RUNNER,
         publishedCaches,
-        ranges);
+        ranges,
+        PqDerivedKeys::buildXmssKey);
   }
 
   private PqKeyFactory factory(final PqKeyRanges ranges) {

@@ -21,8 +21,8 @@ import java.util.Optional;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
-import org.ethereum.leanpq.LeanPqException;
-import org.ethereum.leanpq.VrfKey;
+import org.ethereum.ethxmssvrf.EthXmssVrfException;
+import org.ethereum.ethxmssvrf.VrfSecretKey;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 /**
@@ -35,19 +35,21 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  */
 public final class VrfTree implements AutoCloseable {
 
-  private final VrfKey key;
+  private static final long LAST_SLOT = (1L << Vrf.TREE_DEPTH) - 1;
+
+  private final VrfSecretKey key;
   private final Bytes root;
 
-  private VrfTree(final VrfKey key) {
+  private VrfTree(final VrfSecretKey key) {
     this.key = key;
-    this.root = Bytes.wrap(key.root());
+    this.root = Bytes.wrap(key.publicKey());
   }
 
   /**
    * The tree of the spec's compute_vrf_root. Anyone who learns {@code seed} can make its proofs.
    */
   public static VrfTree derive(final Bytes32 seed) {
-    return new VrfTree(VrfKey.fromSeed(seed.toArray()));
+    return derive(seed, 0, LAST_SLOT);
   }
 
   /**
@@ -58,7 +60,7 @@ public final class VrfTree implements AutoCloseable {
   public static VrfTree derive(final Bytes32 seed, final long firstSlot, final long lastSlot) {
     checkArgument(
         0 <= firstSlot && firstSlot <= lastSlot, "VRF slots %s to %s", firstSlot, lastSlot);
-    return new VrfTree(VrfKey.fromSeedPruned(seed.toArray(), firstSlot, lastSlot));
+    return new VrfTree(VrfSecretKey.fromSeed(seed.toArray(), firstSlot, lastSlot));
   }
 
   /**
@@ -73,8 +75,8 @@ public final class VrfTree implements AutoCloseable {
     try {
       return Optional.of(
           new VrfTree(
-              VrfKey.fromCacheBytes(seed.toArray(), root.toArray(), cache.toArrayUnsafe())));
-    } catch (final LeanPqException e) {
+              VrfSecretKey.fromCacheBytes(seed.toArray(), root.toArray(), cache.toArrayUnsafe())));
+    } catch (final EthXmssVrfException e) {
       return Optional.empty();
     }
   }
@@ -88,8 +90,8 @@ public final class VrfTree implements AutoCloseable {
   public List<Bytes> computeProof(final UInt64 slot) {
     final Bytes proof;
     try {
-      proof = Bytes.wrap(key.proof(slot.longValue()));
-    } catch (final LeanPqException e) {
+      proof = Bytes.wrap(key.prove(slot.longValue()));
+    } catch (final EthXmssVrfException e) {
       throw new IllegalArgumentException(
           "No VRF proof for slot " + slot + ": " + e.getMessage(), e);
     }

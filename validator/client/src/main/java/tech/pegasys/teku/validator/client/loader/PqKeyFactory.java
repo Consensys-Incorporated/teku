@@ -21,6 +21,9 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiFunction;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -73,6 +76,8 @@ public class PqKeyFactory {
   private final AsyncRunner asyncRunner;
   private final PqKeyRanges ranges;
   private final Optional<PublishedXmssCaches> publishedCaches;
+  private final BiFunction<Bytes32, PqKeyRanges, XmssSigningKey> xmssKeyBuilder;
+  private final Lock buildLock = new ReentrantLock();
   private final AtomicBoolean alreadyWarnedOnMissingAccount = new AtomicBoolean();
   private final AtomicInteger locallyCachedKeyCount = new AtomicInteger();
   private final AtomicInteger publishedKeyCount = new AtomicInteger();
@@ -113,7 +118,8 @@ public class PqKeyFactory {
         cacheDirectory,
         asyncRunner,
         xmssCacheUrl.map(url -> new PublishedXmssCaches(url, ranges)),
-        ranges);
+        ranges,
+        PqDerivedKeys::buildXmssKey);
   }
 
   @VisibleForTesting
@@ -124,7 +130,8 @@ public class PqKeyFactory {
       final Path cacheDirectory,
       final AsyncRunner asyncRunner,
       final Optional<PublishedXmssCaches> publishedCaches,
-      final PqKeyRanges ranges) {
+      final PqKeyRanges ranges,
+      final BiFunction<Bytes32, PqKeyRanges, XmssSigningKey> xmssKeyBuilder) {
     this.spec = spec;
     this.slashingProtector = slashingProtector;
     this.leafCounters = leafCounters;
@@ -133,6 +140,7 @@ public class PqKeyFactory {
     this.asyncRunner = asyncRunner;
     this.ranges = ranges;
     this.publishedCaches = publishedCaches;
+    this.xmssKeyBuilder = xmssKeyBuilder;
     publishedCaches.ifPresent(
         caches ->
             LOG.info(
@@ -199,8 +207,7 @@ public class PqKeyFactory {
     final Optional<XmssSigningKey> published =
         publishedCaches.flatMap(
             caches -> loadPublishedKey(caches, blsPublicKey, xmssSeed, publishedKey));
-    final XmssSigningKey key =
-        published.orElseGet(() -> PqDerivedKeys.buildXmssKey(xmssSeed, ranges));
+    final XmssSigningKey key = published.orElseGet(() -> buildXmssKey(xmssSeed));
     (published.isPresent() ? publishedKeyCount : builtKeyCount).incrementAndGet();
     try {
       cacheAccessor.syncedWrite(
@@ -209,6 +216,17 @@ public class PqKeyFactory {
       LOG.warn("Unable to save the XMSS key cache {}: {}", cachePath, e.getMessage());
     }
     return key;
+  }
+
+  // Keys load on several threads, but each build uses every core: several at once would finish no
+  // sooner and leave less CPU to the duties of the validators that have already loaded
+  private XmssSigningKey buildXmssKey(final Bytes32 xmssSeed) {
+    buildLock.lock();
+    try {
+      return xmssKeyBuilder.apply(xmssSeed, ranges);
+    } finally {
+      buildLock.unlock();
+    }
   }
 
   // Empty, so the key is built, if the published caches don't have it
@@ -262,7 +280,7 @@ public class PqKeyFactory {
     }
     return cache
         .filter(bytes -> bytes.size() > VRF_CACHE_HEADER_SIZE)
-        // lean-pq doesn't say over which slots a tree is, so the cache does
+        // The cache starts with the slots its tree is over
         .filter(bytes -> bytes.slice(0, 2 * Long.BYTES).equals(vrfSlotsHeader()))
         .flatMap(
             bytes ->

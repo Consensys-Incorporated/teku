@@ -28,6 +28,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 /** Checks the VRF tree and verifier against the spec's values in {@code vrf_kat.json}. */
@@ -176,6 +177,28 @@ class VrfTreeTest {
       assertThat(loaded.computeProof(UInt64.valueOf(5)))
           .isEqualTo(tree.computeProof(UInt64.valueOf(5)));
       assertThat(loaded.cacheToBytes()).isEqualTo(cache);
+    }
+  }
+
+  @Test
+  void loadsTheCacheThatLeanVm025Wrote() {
+    // Made with lean-pq 0.25.0 from this seed over the slots 0:15
+    final Bytes leanVmRoot =
+        Bytes.fromHexString(
+            "1ca2cd5bcff0d4b3a6e044b7328d7b941474aa1333ec55562e87084b38f280b37b4ae78f061b526b");
+    final Bytes leanVmCache =
+        Bytes.fromHexString(
+            "000000000f00000047883dfcd6dd0bda42aec49354b312d3714d4ed04161f93afd7cca42cfa34b118d0e253de283911d35a07bac8c936a23f184070ff435305998821ffced49f2bd4646da5187fc033d1406986892437e8da2441555b1ed8c9d035bf460446efd8608eb7f5b932918062b5987c581ccd7952150c5916cf340877cbeab93db98abe470819287240795ad6387ea0f991ec6cc1ed1f941829cd95e8aff0cd16f019384");
+
+    try (VrfTree loaded = VrfTree.fromCache(seed, leanVmRoot, leanVmCache).orElseThrow();
+        VrfTree derived = VrfTree.derive(seed, 0, 15)) {
+      assertThat(derived.getRoot()).isEqualTo(leanVmRoot);
+      assertThat(derived.cacheToBytes()).isEqualTo(leanVmCache);
+      assertThat(
+              Hash.sha256(Bytes.wrap(loaded.computeProof(UInt64.valueOf(5)).toArray(Bytes[]::new))))
+          .isEqualTo(
+              Bytes32.fromHexString(
+                  "156a4cdbe9d624d32da3292fbe2c84d4ffabdedd29dd86bc6b6476ce7c300fa1"));
     }
   }
 

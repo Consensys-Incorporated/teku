@@ -45,10 +45,10 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
 /**
  * A network's pregenerated leanXMSS key caches ({@code --xmss-cache-url}, ethereum-package {@code
  * xmss_cache_url}), which save a node building each key on its first start: over 2^20 leaves that
- * takes about 20 seconds a key. The file holds one {@link XmssSigningKey#cacheToBytes() cache} per
- * account of the keys' mnemonic, in account order, each of the size of a cache over the network's
- * leaves (20,488 bytes over 2^20). An ERC-8519 keystore's path names its account, and only that
- * account's record is read.
+ * takes about 37 seconds of CPU time a key. The file holds one {@link XmssSigningKey#cacheToBytes()
+ * cache} per account of the keys' mnemonic, in account order, each of the size of a cache over the
+ * network's leaves (20,488 bytes over 2^20). An ERC-8519 keystore's path names its account, and
+ * only that account's record is read.
  *
  * <p>A record only loads for the seed and public key of its key, and the public key is the
  * keystore's, so the file needn't be trusted: a record of another key, range or format is refused
