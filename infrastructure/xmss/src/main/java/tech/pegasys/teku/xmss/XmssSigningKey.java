@@ -52,7 +52,7 @@ public final class XmssSigningKey implements AutoCloseable {
       final XmssSecretKey secretKey, final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
     this(
         org.ethereum.ethxmssvrf.XmssSecretKey.fromSeed(
-            secretKey.toBytes().toArray(), logLifetime(firstLeafIndex, lastLeafIndex)));
+            secretKey.toBytes().toArray(), leafCountExponent(firstLeafIndex, lastLeafIndex)));
   }
 
   private XmssSigningKey(final org.ethereum.ethxmssvrf.XmssSecretKey key) {
@@ -99,7 +99,7 @@ public final class XmssSigningKey implements AutoCloseable {
    * size.
    */
   public static int cacheSize(final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
-    final long leaves = 1L << logLifetime(firstLeafIndex, lastLeafIndex);
+    final long leaves = 1L << leafCountExponent(firstLeafIndex, lastLeafIndex);
     final long bottomTrees = Math.max(1, leaves / CACHE_BOTTOM_TREE_LEAVES);
     return Math.toIntExact(CACHE_HEADER_SIZE + bottomTrees * CACHE_ROOT_SIZE);
   }
@@ -128,7 +128,7 @@ public final class XmssSigningKey implements AutoCloseable {
   }
 
   /** The n of a key over the leaves 0 to 2^n - 1, the only ones leanXMSS builds a key over. */
-  static int logLifetime(final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
+  static int leafCountExponent(final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
     checkArgument(
         lastLeafIndex.isLessThanOrEqualTo(XmssConstants.MAX_LEAF_INDEX),
         "XMSS leaf index %s is above %s",

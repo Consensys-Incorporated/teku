@@ -79,7 +79,7 @@ public final class Xmss {
    * @throws IllegalArgumentException if it can't
    */
   public static void checkLeafRange(final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
-    XmssSigningKey.logLifetime(firstLeafIndex, lastLeafIndex);
+    XmssSigningKey.leafCountExponent(firstLeafIndex, lastLeafIndex);
   }
 
   static void checkMessage(final Bytes message) {
