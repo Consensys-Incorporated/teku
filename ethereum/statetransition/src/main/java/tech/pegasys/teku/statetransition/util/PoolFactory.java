@@ -75,7 +75,7 @@ public class PoolFactory {
   // before their signature is verified, so keep the budget small
   private static final int DEFAULT_FUTURE_BLOCK_BYTES_MULTIPLIER = 4;
   private static final int DEFAULT_MAX_FUTURE_BLOCKS_PER_SLOT = 4;
-  private static final long DEFAULT_MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES = 256L * 1024 * 1024;
+  private static final long DEFAULT_MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES = 64L * 1024 * 1024;
   private static final int EL_RECOVERY_TASKS_LIMIT = 10;
   private static final Duration EL_BLOBS_FETCHING_DELAY = Duration.ofMillis(500);
   private static final int EL_BLOBS_FETCHING_MAX_RETRIES = 3;
