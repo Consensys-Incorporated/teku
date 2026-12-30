@@ -139,6 +139,7 @@ import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.logic.common.util.ForkChoiceUtil.BlockTimeliness;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.spec.util.pq.PqTestGenesis;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
 import tech.pegasys.teku.statetransition.block.BlockImportChannel;
 import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
@@ -278,8 +279,9 @@ class ForkChoiceTest {
 
     forkChoice.subscribeToOptimisticHeadChangesAndUpdate(optimisticSyncStateTracker);
 
-    // blobs always available
-    if (spec.isMilestoneSupported(SpecMilestone.DENEB)) {
+    // blobs always available. An Izar spec has none and can't create them
+    if (spec.isMilestoneSupported(SpecMilestone.DENEB)
+        && !spec.isMilestoneSupported(SpecMilestone.IZAR)) {
       final List<BlobSidecar> blobSidecars = dataStructureUtil.randomBlobSidecars(2);
       setBlobSidecarsAvailabilityResult(DataAndValidationResult.validResult(blobSidecars));
     }
@@ -2825,6 +2827,42 @@ class ForkChoiceTest {
         .isEqualTo(envelope.getMessage().getPayload().getBlockHash());
     assertThat(strategy.getParentBeaconBlockNode(ForkChoiceNode.createBase(child.getRoot())))
         .contains(ForkChoiceNode.createFull(anchor.getRoot()));
+  }
+
+  @Test
+  void onBlock_shouldImportFirstIzarBlockFromStateOnlyCheckpointOfLastHezeBlock() {
+    setupWithSpec(TestSpecFactory.createMinimalWithIzarForkEpoch(ONE), false);
+    final List<BLSKeyPair> validatorKeys = chainBuilder.getValidatorKeys();
+    chainBuilder = ChainBuilder.create(spec, validatorKeys);
+    chainBuilder.initializeGenesis(
+        PqTestGenesis.createHezeGenesisStateWithPqRegistrations(spec, validatorKeys));
+    final UInt64 firstIzarSlot = spec.computeStartSlotAtEpoch(ONE);
+    chainBuilder.generateBlocksUpToSlot(firstIzarSlot.minus(1));
+    final SignedBlockAndState hezeBlock = chainBuilder.getLatestBlockAndState();
+    final SignedExecutionPayloadEnvelope envelope =
+        chainBuilder.getExecutionPayloadAtSlot(hezeBlock.getSlot()).orElseThrow();
+    // The first Izar slot is empty
+    final SignedBlockAndState izarBlock = chainBuilder.generateBlockAtSlot(firstIzarSlot.plus(1));
+    assertThat(izarBlock.getState().toVersionPq()).isPresent();
+
+    // The block's own state is still from Heze, so it has the key that signed the envelope
+    final AnchorPoint anchor = AnchorPoint.fromInitialState(spec, hezeBlock.getState());
+    assertThat(anchor.getState().toVersionPq()).isEmpty();
+    recentChainData.initializeFromAnchorPoint(anchor, ZERO);
+    storageSystem.chainUpdater().advanceCurrentSlotToAtLeast(izarBlock.getSlot());
+
+    final SignedExecutionPayloadEnvelope envelopeWithWrongSignature =
+        SchemaDefinitionsGloas.required(spec.atSlot(hezeBlock.getSlot()).getSchemaDefinitions())
+            .getSignedExecutionPayloadEnvelopeSchema()
+            .create(envelope.getMessage(), dataStructureUtil.randomSignature());
+    assertThat(forkChoice.onExecutionPayloadEnvelope(envelopeWithWrongSignature, executionLayer))
+        .isCompletedWithValueMatching(result -> !result.isSuccessful());
+    assertThat(recentChainData.getStore().getExecutionPayloadIfAvailable(anchor.getRoot()))
+        .isEmpty();
+
+    assertThat(forkChoice.onExecutionPayloadEnvelope(envelope, executionLayer))
+        .isCompletedWithValueMatching(ExecutionPayloadImportResult::isSuccessful);
+    importBlock(izarBlock);
   }
 
   @Test

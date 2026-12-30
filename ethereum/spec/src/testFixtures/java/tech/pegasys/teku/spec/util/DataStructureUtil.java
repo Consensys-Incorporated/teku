@@ -3798,9 +3798,9 @@ public final class DataStructureUtil {
             randomSszBitvector(getPtcSize()), randomPayloadAttestationData(), randomSignature());
   }
 
-  public SszList<PayloadAttestation> emptyPayloadAttestations() {
+  public SszList<PayloadAttestation> emptyPayloadAttestations(final UInt64 slot) {
     return BeaconBlockBodySchemaGloas.required(
-            getGloasSchemaDefinitions(randomSlot()).getBeaconBlockBodySchema())
+            getGloasSchemaDefinitions(slot).getBeaconBlockBodySchema())
         .getPayloadAttestationsSchema()
         .createFromElements(List.of());
   }

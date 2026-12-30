@@ -31,6 +31,8 @@ import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -46,6 +48,7 @@ import tech.pegasys.teku.spec.generator.ChainBuilder;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.EpochProcessingException;
 import tech.pegasys.teku.spec.logic.common.statetransition.exceptions.SlotProcessingException;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.spec.util.pq.PqTestGenesis;
 import tech.pegasys.teku.storage.api.StorageQueryChannel;
 import tech.pegasys.teku.storage.api.StorageUpdateChannel;
 import tech.pegasys.teku.storage.api.WeakSubjectivityState;
@@ -61,6 +64,8 @@ public class WeakSubjectivityInitializerTest {
   private final WeakSubjectivityConfig defaultConfig =
       WeakSubjectivityConfig.builder().specProvider(spec).build();
   private final WeakSubjectivityInitializer initializer = new WeakSubjectivityInitializer();
+  private final Spec izarSpec = TestSpecFactory.createMinimalWithIzarForkEpoch(UInt64.ONE);
+  private final UInt64 firstIzarSlot = izarSpec.computeStartSlotAtEpoch(UInt64.ONE);
 
   @BeforeEach
   public void setup() {
@@ -244,6 +249,70 @@ public class WeakSubjectivityInitializerTest {
                     pqSpec,
                     wsCalculator))
         .doesNotThrowAnyException();
+  }
+
+  @Test
+  public void validateInitialAnchor_shouldAcceptTheStateOfTheLastBlockBeforeIzar() {
+    final ChainBuilder chainBuilder = createChainUpgradingToIzar();
+    final BeaconState hezeState =
+        chainBuilder.generateBlockAtSlot(firstIzarSlot.minus(1)).getState();
+    final AnchorPoint anchor = AnchorPoint.fromInitialState(izarSpec, hezeState);
+
+    // The anchor is the first Izar checkpoint, though its state is from Heze
+    assertThat(anchor.getEpochStartSlot()).isEqualTo(firstIzarSlot);
+    assertThat(hezeState.toVersionPq()).isEmpty();
+    assertThatCode(() -> validateAnchorOnIzarSpec(anchor)).doesNotThrowAnyException();
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  public void validateInitialAnchor_shouldRejectAStateUpgradedToIzarAfterItsLatestBlock(
+      final int emptyIzarEpochs) throws Exception {
+    final ChainBuilder chainBuilder = createChainUpgradingToIzar();
+    final UInt64 lastHezeSlot = firstIzarSlot.minus(1);
+    final SignedBlockAndState block = chainBuilder.generateBlockAtSlot(lastHezeSlot);
+    final UInt64 stateSlot =
+        firstIzarSlot.plus(izarSpec.getSlotsPerEpoch(firstIzarSlot) * emptyIzarEpochs);
+    final AnchorPoint anchor =
+        AnchorPoint.fromInitialState(izarSpec, izarSpec.processSlots(block.getState(), stateSlot));
+
+    assertThatThrownBy(() -> validateAnchorOnIzarSpec(anchor))
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageContaining("state at slot " + stateSlot)
+        .hasMessageContaining("block at slot " + lastHezeSlot)
+        .hasMessageContaining(block.getStateRoot().toHexString());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  public void validateInitialAnchor_shouldAcceptAStateWhoseLatestBlockIsFromIzar(
+      final int emptyIzarEpochs) throws Exception {
+    final ChainBuilder chainBuilder = createChainUpgradingToIzar();
+    final BeaconState postState = chainBuilder.generateBlockAtSlot(firstIzarSlot).getState();
+    final BeaconState state =
+        emptyIzarEpochs == 0
+            ? postState
+            : izarSpec.processSlots(
+                postState, firstIzarSlot.plus(izarSpec.getSlotsPerEpoch(firstIzarSlot)));
+    final AnchorPoint anchor = AnchorPoint.fromInitialState(izarSpec, state);
+
+    assertThatCode(() -> validateAnchorOnIzarSpec(anchor)).doesNotThrowAnyException();
+  }
+
+  private ChainBuilder createChainUpgradingToIzar() {
+    final ChainBuilder chainBuilder = ChainBuilder.create(izarSpec);
+    chainBuilder.initializeGenesis(
+        PqTestGenesis.createHezeGenesisStateWithPqRegistrations(
+            izarSpec, chainBuilder.getValidatorKeys()));
+    return chainBuilder;
+  }
+
+  private void validateAnchorOnIzarSpec(final AnchorPoint anchor) {
+    initializer.validateInitialAnchor(
+        anchor,
+        izarSpec.computeStartSlotAtEpoch(anchor.getEpoch().plus(3)),
+        izarSpec,
+        Optional.of(WeakSubjectivityCalculator.create(izarSpec)));
   }
 
   @Test

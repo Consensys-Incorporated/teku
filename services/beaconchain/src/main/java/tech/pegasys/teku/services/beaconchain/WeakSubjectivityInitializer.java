@@ -210,7 +210,9 @@ public class WeakSubjectivityInitializer {
       final UInt64 currentSlot,
       final Spec spec,
       final Optional<WeakSubjectivityCalculator> maybeWsCalculator) {
-    final Fork expectedFork = spec.getForkSchedule().getFork(initialAnchor.getEpoch());
+    // The state may be from the epoch before the checkpoint, which can be before a fork
+    final UInt64 stateEpoch = spec.computeEpochAtSlot(initialAnchor.getState().getSlot());
+    final Fork expectedFork = spec.getForkSchedule().getFork(stateEpoch);
     final Fork loadedFork = initialAnchor.getState().getFork();
     if (!isSameForkInfo(expectedFork, loadedFork)) {
       throw new InvalidConfigurationException(
@@ -218,6 +220,7 @@ public class WeakSubjectivityInitializer {
               "The fork from the initial-state (%s) does not match the configured fork schedule (%s).\nPlease check that network in configuration matches the loaded state.",
               loadedFork, expectedFork));
     }
+    validateNotUpgradedToIzarAfterLatestBlock(initialAnchor, spec);
 
     maybeWsCalculator.ifPresent(
         wsCalculator ->
@@ -252,6 +255,29 @@ public class WeakSubjectivityInitializer {
           initialAnchor.getSlot(),
           initialAnchor.getEpoch(),
           initialAnchor.getEpochStartSlot());
+    }
+  }
+
+  /**
+   * The upgrade to Izar drops the BLS keys from the state. A state that was upgraded after its
+   * latest block can't verify the signature of that block's execution payload envelope, so the node
+   * could never import a block that builds on the payload.
+   */
+  private void validateNotUpgradedToIzarAfterLatestBlock(
+      final AnchorPoint anchor, final Spec spec) {
+    final BeaconState state = anchor.getState();
+    final UInt64 blockEpoch = spec.computeEpochAtSlot(anchor.getBlockSlot());
+    if (state.toVersionPq().isPresent() && blockEpoch.isLessThan(state.getFork().getEpoch())) {
+      throw new InvalidConfigurationException(
+          String.format(
+              "The initial state at slot %s was upgraded to Izar after its latest block at slot %s, "
+                  + "so it no longer has the BLS keys needed to verify that block's execution payload. "
+                  + "Start from a later finalized state whose latest block is from Izar, or from the "
+                  + "state of the block at slot %s (state root %s).",
+              state.getSlot(),
+              anchor.getBlockSlot(),
+              anchor.getBlockSlot(),
+              state.getLatestBlockHeader().getStateRoot()));
     }
   }
 

@@ -361,7 +361,8 @@ public class BlockProposalTestUtil {
               }
               if (builder.supportsPayloadAttestations()) {
                 builder.payloadAttestations(
-                    payloadAttestations.orElseGet(dataStructureUtil::emptyPayloadAttestations));
+                    payloadAttestations.orElseGet(
+                        () -> dataStructureUtil.emptyPayloadAttestations(newSlot)));
               }
               if (builder.supportsParentExecutionRequests()) {
                 builder.parentExecutionRequests(
@@ -474,7 +475,8 @@ public class BlockProposalTestUtil {
               }
               if (builder.supportsPayloadAttestations()) {
                 builder.payloadAttestations(
-                    payloadAttestations.orElseGet(dataStructureUtil::emptyPayloadAttestations));
+                    payloadAttestations.orElseGet(
+                        () -> dataStructureUtil.emptyPayloadAttestations(newSlot)));
               }
               if (builder.supportsParentExecutionRequests()) {
                 builder.parentExecutionRequests(

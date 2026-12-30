@@ -17,16 +17,22 @@ import static tech.pegasys.teku.spec.config.SpecConfig.GENESIS_EPOCH;
 
 import java.util.Collections;
 import java.util.List;
+import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import tech.pegasys.teku.bls.BLSKeyPair;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigElectra;
+import tech.pegasys.teku.spec.datastructures.interop.GenesisStateBuilder;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.heze.MutableBeaconStateHeze;
+import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistrationSchema;
 import tech.pegasys.teku.spec.genesis.GenesisStateBuilderPq;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
 
 /**
  * The genesis state of the spec's PQ tests: create_genesis_state (helpers/genesis.py of
@@ -99,6 +105,38 @@ public final class PqTestGenesis {
           PqTestKeys.getBuilderPublicKey(index), getBuilderExecutionAddress(index), builderBalance);
     }
     return builder.build();
+  }
+
+  /**
+   * A Heze genesis whose validators have registered the test XMSS key and VRF tree of their index,
+   * so they stay active when the chain upgrades to Izar.
+   */
+  public static BeaconState createHezeGenesisStateWithPqRegistrations(
+      final Spec spec, final List<BLSKeyPair> validatorKeys) {
+    final ValidatorPqRegistrationSchema registrationSchema =
+        SchemaDefinitionsHeze.required(spec.getGenesisSchemaDefinitions())
+            .getValidatorPqRegistrationSchema();
+    return new GenesisStateBuilder()
+        .spec(spec)
+        .addValidators(validatorKeys)
+        .build()
+        .updated(
+            state -> {
+              for (int index = 0; index < validatorKeys.size(); index++) {
+                final UInt64 validatorIndex = UInt64.valueOf(index);
+                MutableBeaconStateHeze.required(state)
+                    .getValidatorPqRegistrations()
+                    .append(
+                        registrationSchema.create(
+                            validatorIndex,
+                            Bytes.concatenate(
+                                PqTestKeys.getPublicKey(index).toBytes(),
+                                PqTestVrfTrees.getRoot(index)),
+                            validatorIndex,
+                            0,
+                            UInt64.ZERO));
+              }
+            });
   }
 
   /**
