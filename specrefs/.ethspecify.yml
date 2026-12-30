@@ -261,11 +261,6 @@ specrefs:
       # Will not implement: Deprecated
       - get_pow_block_at_terminal_total_difficulty#bellatrix
 
-      # Not implemented: backfilled envelope signatures are not verified. They add no security for
-      # the node and builder indices are reusable (see HistoricalBatchFetcher#importBatch)
-      - is_original_builder#gloas
-      - verify_backfilled_execution_payload_envelope_signature#gloas
-
       # No light client support
       - apply_light_client_update
       - current_sync_committee_gindex_at_slot

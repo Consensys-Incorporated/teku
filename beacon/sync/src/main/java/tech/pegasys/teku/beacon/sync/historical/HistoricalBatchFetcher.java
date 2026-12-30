@@ -41,12 +41,14 @@ import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.exceptions.ExceptionUtil;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.Eth2Peer;
 import tech.pegasys.teku.networking.eth2.rpc.core.InvalidResponseException;
 import tech.pegasys.teku.networking.p2p.peer.DisconnectReason;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.config.SpecConfig;
+import tech.pegasys.teku.spec.config.SpecConfigGloas;
 import tech.pegasys.teku.spec.constants.Domain;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
@@ -60,10 +62,14 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.BlobIdentifier;
 import tech.pegasys.teku.spec.datastructures.state.Fork;
+import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.logic.common.statetransition.availability.DataAndValidationResult;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
+import tech.pegasys.teku.spec.signatures.SigningRootUtil;
 import tech.pegasys.teku.statetransition.blobs.BlobSidecarManager;
 import tech.pegasys.teku.storage.api.StorageUpdateChannel;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
@@ -398,18 +404,14 @@ public class HistoricalBatchFetcher {
     // send to signature verification and blob sidecars / execution payload validation and only
     // store blocks, blob sidecars and execution payloads if all checks pass, or if one fails we
     // reject the entire response
-    //
-    // Note: execution payload envelope signatures are deliberately NOT verified here. Gloas
-    // builder indices are reusable (see apply_deposit_for_builder in the consensus spec), so the
-    // builder_index -> pubkey mapping must be resolved against the state at the envelope's slot.
-    // Non-archival nodes don't have historical states, and resolving against the current head
-    // state would use the wrong pubkey once an index has been recycled. Envelope consistency with
-    // the block's bid is still checked in validateExecutionPayloadEnvelopes.
     pruneExecutionPayloadsNotInBatch();
     return chainDataClient
         .getBestState()
         .orElseThrow()
-        .thenCompose(bestState -> batchVerifyHistoricalBlockSignature(blocksToImport, bestState))
+        .thenCompose(
+            bestState ->
+                batchVerifyHistoricalSignatures(
+                    blocksToImport, blindedExecutionPayloadsByBlockRootToImport, bestState))
         .thenCompose(
             __ -> {
               final UInt64 latestSlotInBatch = blocksToImport.getLast().getSlot();
@@ -439,11 +441,13 @@ public class HistoricalBatchFetcher {
             });
   }
 
-  private SafeFuture<Void> batchVerifyHistoricalBlockSignature(
-      final Collection<SignedBeaconBlock> blocks, final BeaconState bestState) {
+  private SafeFuture<Void> batchVerifyHistoricalSignatures(
+      final Collection<SignedBeaconBlock> blocks,
+      final Map<Bytes32, SignedBlindedExecutionPayloadEnvelope> envelopesByBlockRoot,
+      final BeaconState bestState) {
     final List<BLSSignature> signatures = new ArrayList<>();
     final List<Bytes> signingRoots = new ArrayList<>();
-    final List<List<BLSPublicKey>> proposerPublicKeys = new ArrayList<>();
+    final List<List<BLSPublicKey>> publicKeys = new ArrayList<>();
 
     final Bytes32 genesisValidatorsRoot = bestState.getForkInfo().getGenesisValidatorsRoot();
 
@@ -463,22 +467,101 @@ public class HistoricalBatchFetcher {
                         () ->
                             new IllegalStateException(
                                 "Proposer has to be in the state since state is more recent than the block proposed"));
-            proposerPublicKeys.add(List.of(proposerPublicKey));
+            publicKeys.add(List.of(proposerPublicKey));
           }
         });
+
+    if (!envelopesByBlockRoot.isEmpty()) {
+      final Map<Bytes32, SignedBeaconBlock> blocksByRoot =
+          blocks.stream()
+              .collect(Collectors.toMap(SignedBeaconBlock::getRoot, Function.identity()));
+      envelopesByBlockRoot.forEach(
+          (blockRoot, signedEnvelope) -> {
+            final SignedBeaconBlock block = blocksByRoot.get(blockRoot);
+            if (block == null) {
+              throw new IllegalStateException(
+                  String.format(
+                      "Execution payload envelope references unknown block root %s", blockRoot));
+            }
+            addExecutionPayloadEnvelopeSignature(
+                signedEnvelope,
+                block,
+                bestState,
+                genesisValidatorsRoot,
+                signatures,
+                signingRoots,
+                publicKeys);
+          });
+    }
 
     if (signatures.isEmpty()) {
       return SafeFuture.COMPLETE;
     }
 
     return signatureVerificationService
-        .verify(proposerPublicKeys, signingRoots, signatures)
+        .verify(publicKeys, signingRoots, signatures)
         .thenAccept(
             signaturesValid -> {
               if (!signaturesValid) {
                 throw new IllegalArgumentException("Batch signature verification failed");
               }
             });
+  }
+
+  private void addExecutionPayloadEnvelopeSignature(
+      final SignedBlindedExecutionPayloadEnvelope signedEnvelope,
+      final SignedBeaconBlock block,
+      final BeaconState bestState,
+      final Bytes32 genesisValidatorsRoot,
+      final List<BLSSignature> signatures,
+      final List<Bytes> signingRoots,
+      final List<List<BLSPublicKey>> publicKeys) {
+    final BlindedExecutionPayloadEnvelope envelope = signedEnvelope.getMessage();
+    if (!envelope.getSlot().isGreaterThan(SpecConfig.GENESIS_SLOT)) {
+      return;
+    }
+    final UInt64 epoch = spec.computeEpochAtSlot(envelope.getSlot());
+    final UInt64 builderIndex = envelope.getBuilderIndex();
+    final BLSPublicKey signerPublicKey;
+    if (builderIndex.equals(SpecConfigGloas.BUILDER_INDEX_SELF_BUILD)) {
+      signerPublicKey =
+          spec.getValidatorPubKey(bestState, block.getMessage().getProposerIndex())
+              .orElseThrow(
+                  () ->
+                      new IllegalStateException(
+                          "Proposer has to be in the state since state is more recent than the block proposed"));
+    } else if (isOriginalBuilder(bestState, builderIndex, epoch)) {
+      signerPublicKey =
+          BeaconStateGloas.required(bestState)
+              .getBuilders()
+              .get(builderIndex.intValue())
+              .getPublicKey();
+    } else {
+      // Builder index is invalid or may have been reused after the envelope's epoch; skip
+      // signature verification while still validating envelope consistency.
+      return;
+    }
+
+    final ForkInfo forkInfo = new ForkInfo(spec.fork(epoch), genesisValidatorsRoot);
+    final Bytes signingRoot =
+        new SigningRootUtil(spec).signingRootForSignExecutionPayloadEnvelope(envelope, forkInfo);
+    signatures.add(signedEnvelope.getSignature());
+    signingRoots.add(signingRoot);
+    publicKeys.add(List.of(signerPublicKey));
+  }
+
+  private boolean isOriginalBuilder(
+      final BeaconState bestState, final UInt64 builderIndex, final UInt64 epoch) {
+    final Optional<SszList<Builder>> maybeBuilders =
+        bestState.toVersionGloas().map(BeaconStateGloas::getBuilders);
+    if (maybeBuilders.isEmpty()) {
+      return false;
+    }
+    final SszList<Builder> builders = maybeBuilders.get();
+    if (builderIndex.isGreaterThanOrEqualTo(builders.size())) {
+      return false;
+    }
+    return builders.get(builderIndex.intValue()).getDepositEpoch().isLessThan(epoch);
   }
 
   private void pruneExecutionPayloadsNotInBatch() {

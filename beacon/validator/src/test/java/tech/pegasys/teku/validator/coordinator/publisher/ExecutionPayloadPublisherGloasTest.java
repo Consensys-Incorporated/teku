@@ -13,9 +13,11 @@
 
 package tech.pegasys.teku.validator.coordinator.publisher;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -26,6 +28,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.SafeFutureAssert;
+import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
+import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.gossip.DataColumnSidecarGossipChannel;
 import tech.pegasys.teku.networking.eth2.gossip.ExecutionPayloadGossipChannel;
 import tech.pegasys.teku.spec.Spec;
@@ -35,6 +40,7 @@ import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecution
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
+import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarImportChannel;
 import tech.pegasys.teku.statetransition.execution.ExecutionPayloadManager;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -48,23 +54,22 @@ class ExecutionPayloadPublisherGloasTest {
 
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
 
+  private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInMillis(0);
+  private final StubAsyncRunner asyncRunner = new StubAsyncRunner(timeProvider);
   private final ExecutionPayloadFactory executionPayloadFactory =
       mock(ExecutionPayloadFactory.class);
   private final ExecutionPayloadGossipChannel executionPayloadGossipChannel =
       mock(ExecutionPayloadGossipChannel.class);
   private final DataColumnSidecarGossipChannel dataColumnSidecarGossipChannel =
       mock(DataColumnSidecarGossipChannel.class);
+  private final DataColumnSidecarImportChannel dataColumnSidecarImportChannel =
+      mock(DataColumnSidecarImportChannel.class);
   private final ExecutionPayloadManager executionPayloadManager =
       mock(ExecutionPayloadManager.class);
   private final RecentChainData recentChainData = mock(RecentChainData.class);
 
   private final ExecutionPayloadPublisherGloas executionPayloadPublisher =
-      new ExecutionPayloadPublisherGloas(
-          executionPayloadFactory,
-          executionPayloadGossipChannel,
-          dataColumnSidecarGossipChannel,
-          executionPayloadManager,
-          recentChainData);
+      createExecutionPayloadPublisher(true);
 
   final SignedExecutionPayloadEnvelope signedExecutionPayload =
       dataStructureUtil.randomSignedExecutionPayloadEnvelope(42);
@@ -73,6 +78,7 @@ class ExecutionPayloadPublisherGloasTest {
 
   @BeforeEach
   public void setUp() {
+    when(recentChainData.getGenesisTimeMillis()).thenReturn(UInt64.ZERO);
     // by default the block commits to blobs, so sidecars are required to publish
     when(recentChainData.retrieveBlockByRoot(signedExecutionPayload.getBeaconBlockRoot()))
         .thenReturn(
@@ -103,6 +109,8 @@ class ExecutionPayloadPublisherGloasTest {
                 signedExecutionPayload.getBeaconBlockRoot()));
 
     verify(executionPayloadGossipChannel).publishExecutionPayload(signedExecutionPayload);
+    verify(dataColumnSidecarImportChannel)
+        .importDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
     verify(dataColumnSidecarGossipChannel)
         .publishDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
   }
@@ -121,7 +129,10 @@ class ExecutionPayloadPublisherGloasTest {
                 signedExecutionPayload.getBeaconBlockRoot(), error.getMessage()));
 
     // broadcast validation runs concurrently with the sidecar creation, but nothing is published
-    verifyNoInteractions(executionPayloadGossipChannel, dataColumnSidecarGossipChannel);
+    verifyNoInteractions(
+        executionPayloadGossipChannel,
+        dataColumnSidecarGossipChannel,
+        dataColumnSidecarImportChannel);
   }
 
   @Test
@@ -138,7 +149,10 @@ class ExecutionPayloadPublisherGloasTest {
             PublishSignedExecutionPayloadResult.rejected(
                 signedExecutionPayload.getBeaconBlockRoot(), error.getMessage()));
 
-    verifyNoInteractions(executionPayloadGossipChannel, dataColumnSidecarGossipChannel);
+    verifyNoInteractions(
+        executionPayloadGossipChannel,
+        dataColumnSidecarGossipChannel,
+        dataColumnSidecarImportChannel);
   }
 
   @Test
@@ -219,7 +233,10 @@ class ExecutionPayloadPublisherGloasTest {
             PublishSignedExecutionPayloadResult.rejected(
                 signedExecutionPayload.getBeaconBlockRoot(), "Failed broadcast validation: oopsy"));
 
-    verifyNoInteractions(executionPayloadGossipChannel, dataColumnSidecarGossipChannel);
+    verifyNoInteractions(
+        executionPayloadGossipChannel,
+        dataColumnSidecarGossipChannel,
+        dataColumnSidecarImportChannel);
   }
 
   @Test
@@ -237,7 +254,10 @@ class ExecutionPayloadPublisherGloasTest {
             PublishSignedExecutionPayloadResult.rejected(
                 signedExecutionPayload.getBeaconBlockRoot(), error.getMessage()));
 
-    verifyNoInteractions(executionPayloadGossipChannel, dataColumnSidecarGossipChannel);
+    verifyNoInteractions(
+        executionPayloadGossipChannel,
+        dataColumnSidecarGossipChannel,
+        dataColumnSidecarImportChannel);
   }
 
   @Test
@@ -250,7 +270,10 @@ class ExecutionPayloadPublisherGloasTest {
             executionPayloadPublisher.publishSignedExecutionPayload(signedExecutionPayload))
         .isCompletedExceptionallyWith(error);
 
-    verifyNoInteractions(executionPayloadGossipChannel, dataColumnSidecarGossipChannel);
+    verifyNoInteractions(
+        executionPayloadGossipChannel,
+        dataColumnSidecarGossipChannel,
+        dataColumnSidecarImportChannel);
   }
 
   @Test
@@ -267,7 +290,10 @@ class ExecutionPayloadPublisherGloasTest {
             PublishSignedExecutionPayloadResult.rejected(
                 signedExecutionPayload.getBeaconBlockRoot(), "Failed broadcast validation: oopsy"));
 
-    verifyNoInteractions(executionPayloadGossipChannel, dataColumnSidecarGossipChannel);
+    verifyNoInteractions(
+        executionPayloadGossipChannel,
+        dataColumnSidecarGossipChannel,
+        dataColumnSidecarImportChannel);
   }
 
   @Test
@@ -292,5 +318,133 @@ class ExecutionPayloadPublisherGloasTest {
     verify(executionPayloadGossipChannel).publishExecutionPayload(signedExecutionPayload);
     verify(dataColumnSidecarGossipChannel)
         .publishDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+  }
+
+  @Test
+  public void
+      publishSignedExecutionPayload_shouldImportSidecarsAtOnceButGossipThemOnceExecutionPayloadIsGossiped() {
+    final SafeFuture<Void> executionPayloadGossip = new SafeFuture<>();
+    when(executionPayloadGossipChannel.publishExecutionPayload(signedExecutionPayload))
+        .thenReturn(executionPayloadGossip);
+
+    SafeFutureAssert.assertThatSafeFuture(
+            executionPayloadPublisher.publishSignedExecutionPayload(signedExecutionPayload))
+        .isCompletedWithValue(
+            PublishSignedExecutionPayloadResult.success(
+                signedExecutionPayload.getBeaconBlockRoot()));
+
+    verify(executionPayloadGossipChannel).publishExecutionPayload(signedExecutionPayload);
+    verify(dataColumnSidecarImportChannel)
+        .importDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+    verify(dataColumnSidecarGossipChannel, never()).publishDataColumnSidecars(any(), any());
+
+    executionPayloadGossip.complete(null);
+
+    verify(dataColumnSidecarGossipChannel)
+        .publishDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+  }
+
+  @Test
+  public void publishSignedExecutionPayload_shouldGossipSidecarsWhenExecutionPayloadGossipFails() {
+    final SafeFuture<Void> executionPayloadGossip = new SafeFuture<>();
+    when(executionPayloadGossipChannel.publishExecutionPayload(signedExecutionPayload))
+        .thenReturn(executionPayloadGossip);
+
+    SafeFutureAssert.assertThatSafeFuture(
+            executionPayloadPublisher.publishSignedExecutionPayload(signedExecutionPayload))
+        .isCompletedWithValue(
+            PublishSignedExecutionPayloadResult.success(
+                signedExecutionPayload.getBeaconBlockRoot()));
+    verify(dataColumnSidecarGossipChannel, never()).publishDataColumnSidecars(any(), any());
+
+    executionPayloadGossip.completeExceptionally(new RuntimeException("no peers"));
+
+    verify(dataColumnSidecarGossipChannel)
+        .publishDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+  }
+
+  @Test
+  public void
+      publishSignedExecutionPayload_shouldGossipSidecarsAtPayloadDueWhenExecutionPayloadIsNotYetGossiped() {
+    final SafeFuture<Void> executionPayloadGossip = new SafeFuture<>();
+    when(executionPayloadGossipChannel.publishExecutionPayload(signedExecutionPayload))
+        .thenReturn(executionPayloadGossip);
+
+    SafeFutureAssert.assertThatSafeFuture(
+            executionPayloadPublisher.publishSignedExecutionPayload(signedExecutionPayload))
+        .isCompletedWithValue(
+            PublishSignedExecutionPayloadResult.success(
+                signedExecutionPayload.getBeaconBlockRoot()));
+
+    timeProvider.advanceTimeByMillis(getPayloadDueTimeMillis().decrement());
+    asyncRunner.executeDueActions();
+    verify(dataColumnSidecarGossipChannel, never()).publishDataColumnSidecars(any(), any());
+
+    timeProvider.advanceTimeByMillis(1);
+    asyncRunner.executeDueActions();
+    verify(dataColumnSidecarGossipChannel)
+        .publishDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+    // the envelope's own gossip is left to complete on its own
+    assertThat(executionPayloadGossip).isNotDone();
+  }
+
+  @Test
+  public void
+      publishSignedExecutionPayload_shouldGossipSidecarsWithExecutionPayloadWhenPayloadDueHasPassed() {
+    timeProvider.advanceTimeByMillis(getPayloadDueTimeMillis());
+    when(executionPayloadGossipChannel.publishExecutionPayload(signedExecutionPayload))
+        .thenReturn(new SafeFuture<>());
+
+    SafeFutureAssert.assertThatSafeFuture(
+            executionPayloadPublisher.publishSignedExecutionPayload(signedExecutionPayload))
+        .isCompletedWithValue(
+            PublishSignedExecutionPayloadResult.success(
+                signedExecutionPayload.getBeaconBlockRoot()));
+
+    verify(dataColumnSidecarGossipChannel)
+        .publishDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+    assertThat(asyncRunner.hasDelayedActions()).isFalse();
+  }
+
+  @Test
+  public void
+      publishSignedExecutionPayload_shouldGossipSidecarsWithExecutionPayloadWhenNotDelayed() {
+    final ExecutionPayloadPublisherGloas publisher = createExecutionPayloadPublisher(false);
+    when(executionPayloadGossipChannel.publishExecutionPayload(signedExecutionPayload))
+        .thenReturn(new SafeFuture<>());
+
+    SafeFutureAssert.assertThatSafeFuture(
+            publisher.publishSignedExecutionPayload(signedExecutionPayload))
+        .isCompletedWithValue(
+            PublishSignedExecutionPayloadResult.success(
+                signedExecutionPayload.getBeaconBlockRoot()));
+
+    verify(executionPayloadGossipChannel).publishExecutionPayload(signedExecutionPayload);
+    verify(dataColumnSidecarImportChannel)
+        .importDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+    verify(dataColumnSidecarGossipChannel)
+        .publishDataColumnSidecars(dataColumnSidecars, RemoteOrigin.LOCAL_PROPOSAL);
+    assertThat(asyncRunner.hasDelayedActions()).isFalse();
+  }
+
+  private ExecutionPayloadPublisherGloas createExecutionPayloadPublisher(
+      final boolean gossipDataColumnSidecarsAfterExecutionPayload) {
+    return new ExecutionPayloadPublisherGloas(
+        spec,
+        asyncRunner,
+        timeProvider,
+        executionPayloadFactory,
+        executionPayloadGossipChannel,
+        dataColumnSidecarGossipChannel,
+        dataColumnSidecarImportChannel,
+        executionPayloadManager,
+        recentChainData,
+        gossipDataColumnSidecarsAfterExecutionPayload);
+  }
+
+  private UInt64 getPayloadDueTimeMillis() {
+    final UInt64 slot = signedExecutionPayload.getSlot();
+    return spec.computeTimeMillisInSlot(
+        slot, UInt64.ZERO, spec.getPayloadDueMillis(slot).orElseThrow());
   }
 }
