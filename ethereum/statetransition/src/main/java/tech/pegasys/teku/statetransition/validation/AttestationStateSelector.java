@@ -27,6 +27,7 @@ import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeData;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
@@ -57,9 +58,8 @@ public class AttestationStateSelector {
 
   /**
    * The state fork choice validates an attestation against. On PQ it is the state of the target
-   * checkpoint (get_checkpoint_state in validate_on_attestation): a committee depends on its
-   * branch's attesting set, so the head state, which gossip reads, may give another branch's
-   * committee. Before PQ, any state with the target's shuffling gives the same committees.
+   * checkpoint (get_checkpoint_state in validate_on_attestation). Before PQ, any state with the
+   * target's shuffling gives the same committees.
    */
   public SafeFuture<Optional<BeaconState>> getStateForForkChoice(
       final AttestationData attestationData) {
@@ -83,7 +83,7 @@ public class AttestationStateSelector {
     final UInt64 attestationEpoch = attestationData.getTarget().getEpoch();
 
     if (spec.atEpoch(attestationEpoch).getMilestone().isGreaterThanOrEqualTo(SpecMilestone.IZAR)) {
-      return getHeadStateAtTargetEpoch(chainHead, attestationEpoch);
+      return getAttestedChainStateAtTargetEpoch(chainHead, targetBlockRoot, attestationEpoch);
     }
 
     // If targetBlockRoot is the current chain head, use the chain head
@@ -281,18 +281,77 @@ public class AttestationStateSelector {
   }
 
   /**
-   * PQ reads committees from the head state processed to the target epoch, since a state holds only
-   * three epochs of attesting sets (validate_beacon_attestation_gossip). Empty, so the attestation
-   * is ignored, when the target is older than the head state's previous epoch: the clock disparity
-   * admits a target two epochs before it.
+   * PQ reads committees from the attested block's chain, processed to the target epoch
+   * (validate_beacon_attestation_gossip): a committee depends on its branch's attesting set, so the
+   * head of another branch may give another committee. The head state is used when its chain has
+   * the same committees, otherwise the target epoch's checkpoint state on the attested chain.
+   * Empty, so the attestation is ignored, when the target is older than the attested block's
+   * previous epoch, since a state holds only three epochs of attesting sets.
    */
-  private SafeFuture<Optional<BeaconState>> getHeadStateAtTargetEpoch(
-      final ChainHead chainHead, final UInt64 targetEpoch) {
-    final UInt64 headEpoch = spec.computeEpochAtSlot(chainHead.getSlot());
-    if (targetEpoch.plus(1).isLessThan(headEpoch)) {
-      appliedSelectorRule.labels("pq_target_older_than_head_state").inc();
+  private SafeFuture<Optional<BeaconState>> getAttestedChainStateAtTargetEpoch(
+      final ChainHead chainHead, final Bytes32 blockRoot, final UInt64 targetEpoch) {
+    final Optional<UInt64> maybeBlockSlot = recentChainData.getSlotForBlockRoot(blockRoot);
+    if (maybeBlockSlot.isEmpty()) {
+      appliedSelectorRule.labels("block_became_unknown").inc();
       return completedFuture(Optional.empty());
     }
+    final UInt64 blockSlot = maybeBlockSlot.get();
+    if (targetEpoch.plus(1).isLessThan(spec.computeEpochAtSlot(blockSlot))) {
+      appliedSelectorRule.labels("pq_target_older_than_block_state").inc();
+      return completedFuture(Optional.empty());
+    }
+
+    final UInt64 headEpoch = spec.computeEpochAtSlot(chainHead.getSlot());
+    // The committees of an epoch are fixed before this slot. The upgrade fixes those of its epoch
+    // later than usual, as it creates that epoch's attesting set.
+    final UInt64 upgradeEpoch = spec.getForkSchedule().getFork(SpecMilestone.IZAR).getEpoch();
+    final UInt64 earliestSlot =
+        targetEpoch.equals(upgradeEpoch)
+            ? spec.computeStartSlotAtEpoch(targetEpoch)
+            : spec.getEarliestQueryableSlotForBeaconCommitteeInTargetEpoch(targetEpoch);
+    if (targetEpoch.plus(1).isGreaterThanOrEqualTo(headEpoch)
+        && isAncestorOfChainHead(chainHead.getRoot(), blockRoot, blockSlot)
+        && hasSameShuffling(chainHead.getRoot(), blockRoot, blockSlot, earliestSlot)) {
+      return getHeadStateAtTargetEpoch(chainHead, headEpoch, targetEpoch);
+    }
+
+    // Shared by every attestation of the branch, and what fork choice reads next
+    final Optional<Checkpoint> maybeTarget =
+        recentChainData
+            .getForkChoiceStrategy()
+            .orElseThrow()
+            .getAncestor(blockRoot, spec.computeStartSlotAtEpoch(targetEpoch))
+            .map(targetRoot -> new Checkpoint(targetEpoch, targetRoot));
+    if (maybeTarget.isEmpty()) {
+      appliedSelectorRule.labels("target_block_now_unknown").inc();
+      return completedFuture(Optional.empty());
+    }
+    final Optional<BeaconState> maybeCachedState =
+        recentChainData.getStore().getCheckpointStateIfAvailable(maybeTarget.get());
+    if (maybeCachedState.isPresent()) {
+      appliedSelectorRule.labels("pq_attested_chain_state_in_cache").inc();
+      return completedFuture(maybeCachedState);
+    }
+    // The sender chooses the block, so don't process slots when every chain with it has already
+    // justified a later one
+    if (isAnyEpochJustified() && isJustificationTooOld(blockRoot, blockSlot)) {
+      appliedSelectorRule.labels("justified_more_recent_slot").inc();
+      return completedFuture(Optional.empty());
+    }
+    appliedSelectorRule.labels("pq_attested_chain_state").inc();
+    return recentChainData.retrieveCheckpointState(maybeTarget.get());
+  }
+
+  // Until then the justified root of every chain head is zero, not a block's
+  private boolean isAnyEpochJustified() {
+    return recentChainData
+        .getJustifiedCheckpoint()
+        .map(checkpoint -> checkpoint.getEpoch().isGreaterThan(SpecConfig.GENESIS_EPOCH))
+        .orElse(false);
+  }
+
+  private SafeFuture<Optional<BeaconState>> getHeadStateAtTargetEpoch(
+      final ChainHead chainHead, final UInt64 headEpoch, final UInt64 targetEpoch) {
     if (headEpoch.isLessThan(targetEpoch)) {
       appliedSelectorRule.labels("pq_head_state_processed_to_target").inc();
       return chainHead

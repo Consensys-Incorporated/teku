@@ -55,7 +55,8 @@ public class LocalXmssLeafCounters implements XmssLeafCounters {
   // Izar has no way to give a validator another key
   private static final String HOW_TO_GO_ON_VALIDATING =
       "A validator's key can't be changed: to go on validating, exit it with a withdrawal request"
-          + " from its execution address, and deposit a new validator with a new key";
+          + " from its execution address and deposit a new validator with a new key, or consolidate"
+          + " it into a new validator with a different key";
 
   private final Map<XmssPublicKey, Lock> locks = new ConcurrentHashMap<>();
   // Written only under the key's lock

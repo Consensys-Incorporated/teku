@@ -322,7 +322,8 @@ class LocalXmssLeafCountersTest {
             .asString()
             .contains(
                 "XMSS key " + key + " has 9 of its 100 leaves left",
-                "exit it with a withdrawal request from its execution address");
+                "exit it with a withdrawal request from its execution address",
+                "or consolidate it into a new validator with a different key");
       }
       assertThat(logCaptor.getWarnLogs()).hasSize(1);
       assertThat(logCaptor.getErrorLogs()).isEmpty();
