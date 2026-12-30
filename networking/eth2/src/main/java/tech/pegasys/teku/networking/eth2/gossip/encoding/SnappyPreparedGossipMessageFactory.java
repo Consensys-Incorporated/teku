@@ -57,6 +57,11 @@ public class SnappyPreparedGossipMessageFactory implements Eth2PreparedGossipMes
       final NetworkingSpecConfig networkingConfig,
       final Optional<UInt64> arrivalTimestamp) {
     return SnappyPreparedGossipMessage.createUnknown(
-        topic, data, forkDigestToMilestone, networkingConfig, arrivalTimestamp);
+        topic,
+        data,
+        forkDigestToMilestone,
+        snappyCompressor::uncompress,
+        networkingConfig,
+        arrivalTimestamp);
   }
 }
