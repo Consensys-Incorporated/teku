@@ -16,11 +16,14 @@ package tech.pegasys.teku.networking.p2p.libp2p;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
 import static tech.pegasys.teku.networking.p2p.reputation.ReputationAdjustment.LARGE_PENALTY;
+import static tech.pegasys.teku.spec.constants.NetworkConstants.MAX_CONCURRENT_REQUESTS;
 
 import identify.pb.IdentifyOuterClass;
 import io.libp2p.core.Connection;
@@ -33,6 +36,7 @@ import io.libp2p.core.security.SecureChannel.Session;
 import io.libp2p.crypto.keys.EcdsaKt;
 import io.libp2p.crypto.keys.Secp256k1Kt;
 import io.libp2p.protocol.IdentifyController;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -47,13 +51,14 @@ import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.networking.p2p.libp2p.rpc.RpcHandler;
 import tech.pegasys.teku.networking.p2p.network.PeerAddress;
 import tech.pegasys.teku.networking.p2p.peer.DisconnectReason;
+import tech.pegasys.teku.networking.p2p.peer.PeerDisconnectedException;
 import tech.pegasys.teku.networking.p2p.peer.Transport;
 import tech.pegasys.teku.networking.p2p.reputation.ReputationManager;
 import tech.pegasys.teku.networking.p2p.rpc.RpcMethod;
 import tech.pegasys.teku.networking.p2p.rpc.RpcRequestHandler;
 import tech.pegasys.teku.networking.p2p.rpc.RpcResponseHandler;
 import tech.pegasys.teku.networking.p2p.rpc.RpcStreamController;
-import tech.pegasys.teku.spec.constants.NetworkConstants;
+import tech.pegasys.teku.networking.p2p.rpc.StreamTimeoutException;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.RpcRequest;
 import tech.pegasys.teku.spec.datastructures.networking.libp2p.rpc.bodyselector.RpcRequestBodySelector;
 
@@ -128,38 +133,88 @@ public class LibP2PPeerTest {
     assertThat(libP2PPeer.getAgentVersion()).contains("Lighthouse/v8.1.3");
   }
 
-  @SuppressWarnings({"unchecked", "FutureReturnValueIgnored", "rawtypes"})
   @Test
-  public void sendRequest_throttlesRequests() {
+  public void sendRequest_shouldHoldBackRequestsUntilResponseIsComplete() {
+    final List<StubRequest> requests = stubRequests(MAX_CONCURRENT_REQUESTS + 2);
+    final List<SafeFuture<RpcStreamController<RpcRequestHandler>>> results =
+        requests.stream().map(__ -> sendRequest()).toList();
+    verifyRequestsSent(MAX_CONCURRENT_REQUESTS);
 
-    // fill the queue with incomplete futures
-    final List<SafeFuture<RpcStreamController<RpcRequestHandler>>> queuedFutures =
-        IntStream.range(0, NetworkConstants.MAX_CONCURRENT_REQUESTS)
+    // The caller gets the controller once the request is sent, but the response is still pending
+    requests.getFirst().sent().complete(requests.getFirst().controller());
+    assertThat(results.getFirst()).isCompletedWithValue(requests.getFirst().controller());
+    verifyRequestsSent(MAX_CONCURRENT_REQUESTS);
+
+    requests.getFirst().readComplete().complete(null);
+    verifyRequestsSent(MAX_CONCURRENT_REQUESTS + 1);
+    assertThat(results.getLast()).isNotDone();
+  }
+
+  @Test
+  public void sendRequest_shouldSendNextRequestWhenSendingFails() {
+    final List<StubRequest> requests = stubRequests(MAX_CONCURRENT_REQUESTS + 1);
+    final List<SafeFuture<RpcStreamController<RpcRequestHandler>>> results =
+        requests.stream().map(__ -> sendRequest()).toList();
+    verifyRequestsSent(MAX_CONCURRENT_REQUESTS);
+
+    final Exception error = new StreamTimeoutException("test");
+    requests.getFirst().sent().completeExceptionally(error);
+
+    assertThatSafeFuture(results.getFirst()).isCompletedExceptionallyWith(error);
+    verifyRequestsSent(MAX_CONCURRENT_REQUESTS + 1);
+  }
+
+  @Test
+  public void sendRequest_shouldFailAllQueuedRequestsWhenPeerDisconnects() {
+    final List<StubRequest> requests = stubRequests(MAX_CONCURRENT_REQUESTS);
+    requests.forEach(request -> request.sent().complete(request.controller()));
+    requests.forEach(__ -> assertThat(sendRequest()).isCompleted());
+    final List<SafeFuture<RpcStreamController<RpcRequestHandler>>> queued =
+        IntStream.range(0, 10_000).mapToObj(__ -> sendRequest()).toList();
+    assertThat(queued).noneMatch(SafeFuture::isDone);
+
+    doAnswer(__ -> SafeFuture.failedFuture(new PeerDisconnectedException()))
+        .when(rpcHandler)
+        .sendRequestWithBodySelector(eq(connection), any(), any());
+    requests.forEach(request -> request.readComplete().complete(null));
+
+    assertThat(queued)
+        .allSatisfy(
+            request ->
+                assertThatSafeFuture(request)
+                    .isCompletedExceptionallyWith(PeerDisconnectedException.class));
+  }
+
+  private record StubRequest(
+      SafeFuture<RpcStreamController<RpcRequestHandler>> sent,
+      RpcStreamController<RpcRequestHandler> controller,
+      SafeFuture<Void> readComplete) {}
+
+  @SuppressWarnings("unchecked")
+  private List<StubRequest> stubRequests(final int count) {
+    final List<StubRequest> requests =
+        IntStream.range(0, count)
             .mapToObj(
                 __ -> {
-                  final SafeFuture<RpcStreamController<RpcRequestHandler>> future =
-                      new SafeFuture<>();
-                  when(rpcHandler.sendRequestWithBodySelector(eq(connection), any(), any()))
-                      .thenReturn(future);
-                  libP2PPeer.sendRequest(rpcMethod, (RpcRequestBodySelector) null, null);
-                  return future;
+                  final RpcStreamController<RpcRequestHandler> controller =
+                      mock(RpcStreamController.class);
+                  final SafeFuture<Void> readComplete = new SafeFuture<>();
+                  when(controller.getReadCompleteFuture()).thenReturn(readComplete);
+                  return new StubRequest(new SafeFuture<>(), controller, readComplete);
                 })
             .toList();
+    final Iterator<StubRequest> nextRequest = requests.iterator();
+    when(rpcHandler.sendRequestWithBodySelector(eq(connection), any(), any()))
+        .thenAnswer(__ -> nextRequest.next().sent());
+    return requests;
+  }
 
-    when(rpcHandler.sendRequest(connection, null, null))
-        .thenReturn(SafeFuture.completedFuture(mock(RpcStreamController.class)));
+  private SafeFuture<RpcStreamController<RpcRequestHandler>> sendRequest() {
+    return libP2PPeer.sendRequest(rpcMethod, (RpcRequestBodySelector<RpcRequest>) null, null);
+  }
 
-    final SafeFuture<RpcStreamController<RpcRequestHandler>> throttledRequest =
-        libP2PPeer.sendRequest(rpcMethod, (RpcRequestBodySelector) null, null);
-
-    // completed request should be throttled
-    assertThat(throttledRequest).isNotDone();
-
-    // empty the queue
-    queuedFutures.forEach(future -> future.complete(mock(RpcStreamController.class)));
-
-    // throttled request should have completed now
-    assertThat(throttledRequest).isDone();
+  private void verifyRequestsSent(final int count) {
+    verify(rpcHandler, times(count)).sendRequestWithBodySelector(eq(connection), any(), any());
   }
 
   @Test

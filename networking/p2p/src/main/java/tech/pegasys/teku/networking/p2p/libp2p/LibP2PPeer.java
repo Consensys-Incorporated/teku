@@ -343,10 +343,20 @@ public class LibP2PPeer implements Peer {
         final Connection connection,
         final RpcRequestBodySelector<TRequest> rpcRequestBodySelector,
         final TRespHandler responseHandler) {
-      return requestsQueue.queueTask(
-          () ->
-              delegate.sendRequestWithBodySelector(
-                  connection, rpcRequestBodySelector, responseHandler));
+      final SafeFuture<RpcStreamController<TOutgoingHandler>> result = new SafeFuture<>();
+      requestsQueue
+          .queueTask(
+              () -> {
+                final SafeFuture<RpcStreamController<TOutgoingHandler>> request =
+                    delegate.sendRequestWithBodySelector(
+                        connection, rpcRequestBodySelector, responseHandler);
+                // The caller starts the response timeouts, so it needs the controller as soon as
+                // the request is sent. The slot stays taken until the response is complete.
+                request.propagateTo(result);
+                return request.thenCompose(RpcStreamController::getReadCompleteFuture);
+              })
+          .propagateExceptionTo(result);
+      return result;
     }
   }
 }

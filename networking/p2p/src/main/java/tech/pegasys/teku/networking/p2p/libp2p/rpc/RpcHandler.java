@@ -280,6 +280,7 @@ public class RpcHandler<
     private Optional<ScheduledFuture<?>> inboundDeadline = Optional.empty();
 
     protected final SafeFuture<Controller<TOutgoingHandler>> activeFuture = new SafeFuture<>();
+    private final SafeFuture<Void> readCompleteFuture = new SafeFuture<>();
 
     private Controller(
         final NodeId nodeId,
@@ -377,6 +378,11 @@ public class RpcHandler<
     }
 
     @Override
+    public SafeFuture<Void> getReadCompleteFuture() {
+      return readCompleteFuture;
+    }
+
+    @Override
     protected void channelRead0(final ChannelHandlerContext ctx, final ByteBuf msg) {
       runHandler(h -> h.processData(nodeId, rpcStream, msg));
     }
@@ -446,7 +452,11 @@ public class RpcHandler<
     private void onRemoteWriteClosed() {
       if (!readCompleted) {
         readCompleted = true;
-        runHandler(h -> h.readComplete(nodeId, rpcStream));
+        try {
+          runHandler(h -> h.readComplete(nodeId, rpcStream));
+        } finally {
+          readCompleteFuture.complete(null);
+        }
       }
     }
 
