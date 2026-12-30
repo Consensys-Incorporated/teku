@@ -84,7 +84,8 @@ public class LibP2PGossipNetworkBuilder {
     GossipMetricsListener.attachTo(metricsSystem, router);
     GossipPeerHealthMetricsListener.attachTo(metricsSystem, router);
     final Gossip gossip = createGossip(router, logWireGossip);
-    final PubsubPublisherApi publisher = gossip.createPublisher(null, NULL_SEQNO_GENERATOR);
+    final PubsubPublisherApi publisher =
+        new DataColumnMeshPublisher(router, gossip.createPublisher(null, NULL_SEQNO_GENERATOR));
 
     return new LibP2PGossipNetwork(metricsSystem, gossip, publisher, topicHandlers);
   }

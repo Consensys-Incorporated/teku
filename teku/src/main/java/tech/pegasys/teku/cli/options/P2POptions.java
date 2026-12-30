@@ -627,7 +627,9 @@ public class P2POptions {
       names = {"--Xp2p-flood-max-message-size-threshold"},
       paramLabel = "<NUMBER>",
       showDefaultValue = Visibility.ALWAYS,
-      description = "Maximum size (in bytes) of a message that will be flood published",
+      description =
+          "Maximum size (in bytes) of a message that will be flood published. "
+              + "Data column sidecars are never flood published",
       arity = "0..1",
       hidden = true,
       fallbackValue = "true")
