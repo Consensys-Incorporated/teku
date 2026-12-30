@@ -15,11 +15,13 @@ package tech.pegasys.teku.networking.eth2.rpc.beaconchain.methods;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.time.TimeUtilities.secondsToMillis;
 
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -29,7 +31,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -44,6 +48,7 @@ import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
 class StatusMessageFactoryTest {
+  private static final UInt64 GENESIS_TIME = UInt64.valueOf(1_000);
 
   private final Spec spec = TestSpecFactory.createMinimalFulu();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
@@ -51,6 +56,7 @@ class StatusMessageFactoryTest {
       mock(CombinedChainDataClient.class);
   private final RecentChainData recentChainData = mock(RecentChainData.class);
 
+  private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInSeconds(GENESIS_TIME);
   private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
   private StatusMessageFactory statusMessageFactory;
 
@@ -59,15 +65,17 @@ class StatusMessageFactoryTest {
     when(combinedChainDataClient.getRecentChainData()).thenReturn(recentChainData);
     when(combinedChainDataClient.getCurrentEpoch()).thenReturn(UInt64.ZERO);
     when(combinedChainDataClient.getCurrentSlot()).thenReturn(UInt64.ZERO);
-    when(recentChainData.getCurrentForkDigest())
-        .thenReturn(Optional.of(dataStructureUtil.randomBytes4()));
+    when(recentChainData.getGenesisTimeMillis()).thenReturn(secondsToMillis(GENESIS_TIME));
+    when(recentChainData.getForkDigest(any(UInt64.class)))
+        .thenReturn(dataStructureUtil.randomBytes4());
     when(recentChainData.getFinalizedCheckpoint())
         .thenReturn(Optional.of(dataStructureUtil.randomCheckpoint()));
     when(recentChainData.getFinalizedEpoch()).thenReturn(UInt64.ZERO);
     when(recentChainData.getChainHead())
         .thenAnswer(__ -> Optional.of(ChainHead.create(dataStructureUtil.randomBlockAndState(0))));
 
-    statusMessageFactory = new StatusMessageFactory(spec, combinedChainDataClient, metricsSystem);
+    statusMessageFactory =
+        new StatusMessageFactory(spec, combinedChainDataClient, timeProvider, metricsSystem);
   }
 
   @Test
@@ -95,6 +103,32 @@ class StatusMessageFactoryTest {
                     .apply("/eth2/beacon_chain/req/status/3/ssz_snappy"))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("Unexpected protocol version: 3");
+  }
+
+  @Test
+  public void shouldSwitchForkDigestByWallClockRatherThanStoreTime() {
+    final UInt64 forkEpoch = UInt64.valueOf(2);
+    final Bytes4 oldForkDigest = dataStructureUtil.randomBytes4();
+    final Bytes4 newForkDigest = dataStructureUtil.randomBytes4();
+    when(recentChainData.getForkDigest(forkEpoch.minus(1))).thenReturn(oldForkDigest);
+    when(recentChainData.getForkDigest(forkEpoch)).thenReturn(newForkDigest);
+    // The store has not ticked yet at the fork
+    when(recentChainData.getCurrentForkDigest()).thenReturn(Optional.of(oldForkDigest));
+    final UInt64 forkTime =
+        spec.computeTimeAtSlot(spec.computeStartSlotAtEpoch(forkEpoch), GENESIS_TIME);
+
+    timeProvider.advanceTimeByMillis(
+        secondsToMillis(forkTime).minus(timeProvider.getTimeInMillis()).minus(1));
+    assertThat(createStatusMessage().getForkDigest()).isEqualTo(oldForkDigest);
+
+    timeProvider.advanceTimeByMillis(1);
+    assertThat(createStatusMessage().getForkDigest()).isEqualTo(newForkDigest);
+  }
+
+  private StatusMessage createStatusMessage() {
+    return statusMessageFactory
+        .createStatusMessage(spec.getGenesisSchemaDefinitions().getStatusMessageSchema())
+        .orElseThrow();
   }
 
   @Test
@@ -165,7 +199,8 @@ class StatusMessageFactoryTest {
     // Use a new StubMetricsSystem for each parameterized test to avoid gauge registration conflicts
     final StubMetricsSystem testMetricsSystem = new StubMetricsSystem();
     final StatusMessageFactory factoryWithMockedCalculator =
-        new StatusMessageFactory(spec, combinedChainDataClient, mockCalculator, testMetricsSystem);
+        new StatusMessageFactory(
+            spec, combinedChainDataClient, timeProvider, mockCalculator, testMetricsSystem);
 
     final RpcRequestBodySelector<StatusMessage> rpcRequestBodySelector =
         factoryWithMockedCalculator.createStatusMessage().orElseThrow();
@@ -261,7 +296,11 @@ class StatusMessageFactoryTest {
         mock(MinCustodyPeriodSlotCalculator.class);
     final StatusMessageFactory preFuluFactory =
         new StatusMessageFactory(
-            preFuluSpec, combinedChainDataClient, mockCalculator, new StubMetricsSystem());
+            preFuluSpec,
+            combinedChainDataClient,
+            timeProvider,
+            mockCalculator,
+            new StubMetricsSystem());
 
     preFuluFactory.onSlot(UInt64.ZERO);
 

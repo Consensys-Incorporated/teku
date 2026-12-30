@@ -25,6 +25,7 @@ import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
+import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.rpc.beaconchain.BeaconChainMethodIds;
 import tech.pegasys.teku.spec.Spec;
@@ -45,6 +46,7 @@ public class StatusMessageFactory implements SlotEventsChannel {
 
   private final Spec spec;
   private final CombinedChainDataClient combinedChainDataClient;
+  private final TimeProvider timeProvider;
   private final AtomicReference<Optional<UInt64>> maybeEarliestAvailableSlot =
       new AtomicReference<>(Optional.empty());
   private final boolean supportsEarliestAvailableSlot;
@@ -54,18 +56,26 @@ public class StatusMessageFactory implements SlotEventsChannel {
   public StatusMessageFactory(
       final Spec spec,
       final CombinedChainDataClient recentChainData,
+      final TimeProvider timeProvider,
       final MetricsSystem metricsSystem) {
-    this(spec, recentChainData, MinCustodyPeriodSlotCalculator.createFromSpec(spec), metricsSystem);
+    this(
+        spec,
+        recentChainData,
+        timeProvider,
+        MinCustodyPeriodSlotCalculator.createFromSpec(spec),
+        metricsSystem);
   }
 
   @VisibleForTesting
   StatusMessageFactory(
       final Spec spec,
       final CombinedChainDataClient recentChainData,
+      final TimeProvider timeProvider,
       final MinCustodyPeriodSlotCalculator minCustodyPeriodSlotCalculator,
       final MetricsSystem metricsSystem) {
     this.spec = spec;
     this.combinedChainDataClient = recentChainData;
+    this.timeProvider = timeProvider;
     this.minCustodyPeriodSlotCalculator = minCustodyPeriodSlotCalculator;
     this.supportsEarliestAvailableSlot = spec.isMilestoneSupported(SpecMilestone.FULU);
 
@@ -104,7 +114,7 @@ public class StatusMessageFactory implements SlotEventsChannel {
       return Optional.empty();
     }
 
-    final Bytes4 forkDigest = recentChainData.getCurrentForkDigest().orElseThrow();
+    final Bytes4 forkDigest = getWallClockForkDigest(recentChainData);
     final Checkpoint finalizedCheckpoint = recentChainData.getFinalizedCheckpoint().orElseThrow();
     final MinimalBeaconBlockSummary chainHead = recentChainData.getChainHead().orElseThrow();
 
@@ -124,6 +134,17 @@ public class StatusMessageFactory implements SlotEventsChannel {
                     () ->
                         Optional.of(
                             spec.computeStartSlotAtEpoch(recentChainData.getFinalizedEpoch())))));
+  }
+
+  /**
+   * The fork choice store time only advances on timer ticks, so right at a fork it would still give
+   * the old fork digest, and peers that already switched could reject us as another network.
+   */
+  private Bytes4 getWallClockForkDigest(final RecentChainData recentChainData) {
+    final UInt64 currentSlot =
+        spec.getCurrentSlotFromTimeMillis(
+            timeProvider.getTimeInMillis(), recentChainData.getGenesisTimeMillis());
+    return recentChainData.getForkDigest(spec.computeEpochAtSlot(currentSlot));
   }
 
   @Override
