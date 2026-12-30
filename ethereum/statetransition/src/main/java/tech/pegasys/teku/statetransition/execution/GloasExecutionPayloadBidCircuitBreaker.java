@@ -163,7 +163,9 @@ public class GloasExecutionPayloadBidCircuitBreaker implements ExecutionPayloadB
         final Bytes32 ancestorRoot = maybeAncestorRoot.get();
         final Optional<UInt64> maybeAncestorSlot = forkChoiceStrategy.blockSlot(ancestorRoot);
         if (maybeAncestorSlot.isEmpty()) {
-          return true;
+          // Fork choice tracks the parent, so it also tracks its ancestors back to the finalized
+          // block. Reaching an untracked one means the walk is past the finalized block.
+          break;
         }
         if (maybeAncestorSlot.get().isGreaterThanOrEqualTo(firstSlotOfInspectionWindow)) {
           getBlockPayloadStatus(ancestorRoot)
