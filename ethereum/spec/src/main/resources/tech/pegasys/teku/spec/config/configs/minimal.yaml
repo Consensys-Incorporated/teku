@@ -110,12 +110,12 @@ CONSOLIDATION_CHURN_LIMIT_QUOTIENT: 32
 MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS: 128000000000
 
 # Izar
-# 2**14 (= 16,384) epochs
-UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: 16384
-# 7 * 2**10 (= 7,168) validators in the core
-CORE_SIZE: 7168
-# 2**10 (= 1,024) validators in the orbit
-ORBIT_SIZE: 1024
+# 2**11 (= 2,048) epochs
+UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: 2048
+# [customized] validators in the core
+CORE_SIZE: 224
+# [customized] validators in the orbit
+ORBIT_SIZE: 32
 
 # Validator cycle
 # ---------------------------------------------------------------

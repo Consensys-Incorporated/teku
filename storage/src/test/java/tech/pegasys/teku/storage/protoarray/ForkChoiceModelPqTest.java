@@ -38,14 +38,14 @@ class ForkChoiceModelPqTest {
     assertThat(model.hasPayloadVoteMargin(0, 0)).isFalse();
   }
 
-  /** Mainnet: PTC_SIZE_IZAR 32, so the margin must exceed 12. */
+  /** Mainnet: PTC_SIZE_IZAR 64, so the margin must exceed 25. */
   @Test
   void theMarginScalesWithThePqPtc() {
     final ForkChoiceModelPq model = createModel(TestSpecFactory.createMainnetPq());
 
-    assertThat(model.hasPayloadVoteMargin(13, 0)).isTrue();
-    assertThat(model.hasPayloadVoteMargin(22, 10)).isFalse();
-    assertThat(model.hasPayloadVoteMargin(23, 10)).isTrue();
+    assertThat(model.hasPayloadVoteMargin(26, 0)).isTrue();
+    assertThat(model.hasPayloadVoteMargin(35, 10)).isFalse();
+    assertThat(model.hasPayloadVoteMargin(36, 10)).isTrue();
   }
 
   @Test

@@ -38,9 +38,11 @@ class SpecConfigPqTest {
     assertThat(config.getMilestone()).isEqualTo(SpecMilestone.IZAR);
     assertThat(config.getIzarForkVersion()).isEqualTo(Bytes4.fromHexString("0x09000000"));
     assertThat(config.getIzarForkEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
-    assertThat(config.getPtcSizeIzar()).isEqualTo(32);
-    assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(1024);
-    assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(128);
+    assertThat(config.getPtcSizeIzar()).isEqualTo(64);
+    assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(576);
+    assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(96);
+    assertThat(config.getCoreSize()).isEqualTo(5120);
+    assertThat(config.getOrbitSize()).isEqualTo(1024);
     assertValuesSharedByThePresets(config);
   }
 
@@ -53,6 +55,8 @@ class SpecConfigPqTest {
     assertThat(config.getPtcSizeIzar()).isEqualTo(8);
     assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(128);
     assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(16);
+    assertThat(config.getCoreSize()).isEqualTo(224);
+    assertThat(config.getOrbitSize()).isEqualTo(32);
     assertValuesSharedByThePresets(config);
   }
 
@@ -169,9 +173,7 @@ class SpecConfigPqTest {
     assertThat(config.getMaxValidatorPqRegistrationRequestsPerPayload()).isEqualTo(1024);
     assertThat(config.getMaxBuilderPqRegistrationRequestsPerPayload()).isEqualTo(1024);
     // Configs, the same in both
-    assertThat(config.getUnregisteredValidatorWithdrawabilityDelay()).isEqualTo(16384);
-    assertThat(config.getCoreSize()).isEqualTo(7168);
-    assertThat(config.getOrbitSize()).isEqualTo(1024);
+    assertThat(config.getUnregisteredValidatorWithdrawabilityDelay()).isEqualTo(2048);
     assertThat(config.getAttestationSubnetCountIzar()).isEqualTo(1);
     assertThat(config.getSubnetsPerNodeIzar()).isEqualTo(1);
   }
