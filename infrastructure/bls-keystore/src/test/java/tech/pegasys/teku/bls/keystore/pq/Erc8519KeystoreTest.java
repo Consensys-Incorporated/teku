@@ -50,7 +50,7 @@ class Erc8519KeystoreTest {
   // The leanXMSS public key of ACCOUNT_SEED over the leaves 0:15
   private static final String PUBKEY =
       "a7bf79c61f70c4fa58f1ada34499a949a72a7b582800e8e0ff40c6fe75454b44d343a50f126e1d06";
-  private static final String PATH = "m/5326/3600/1/0/0";
+  private static final String PATH = "m/5326/3600/1/0/0/0";
 
   private static final String SCRYPT_KDF =
       "{\"function\":\"scrypt\",\"params\":{\"dklen\":64,\"n\":262144,\"p\":1,\"r\":8,"

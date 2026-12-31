@@ -33,13 +33,15 @@ import org.bouncycastle.crypto.params.KeyParameter;
 
 /**
  * Post-quantum validator seed derivation, ERC-8517 (draft): the leanXMSS seed and VRF seed of a
- * validator or builder, derived from a BIP-39 mnemonic, the network's chain ID, the role and the
- * account index.
+ * validator or builder, derived from a BIP-39 mnemonic, the network's chain ID, the role, the
+ * account index and the generation. An account's first keys are generation 0, and each key rotation
+ * takes the next one.
  *
- * <p>The account seed is the key of the node at {@code m/5326/3600/<chain_id>/<role>/<account>} of
- * a tree built by hardened-only HMAC-SHA512 derivation (SLIP-0010's, with its own master domain).
- * The two seeds are expanded from it with HKDF-Expand over SHA-256. Values outside the ranges the
- * ERC allows are refused, never reduced into range.
+ * <p>The account seed is the key of the node at {@code
+ * m/5326/3600/<chain_id>/<role>/<account>/<generation>} of a tree built by hardened-only
+ * HMAC-SHA512 derivation (SLIP-0010's, with its own master domain). The two seeds are expanded from
+ * it with HKDF-Expand over SHA-256. Values outside the ranges the ERC allows are refused, never
+ * reduced into range.
  */
 public final class Erc8517 {
 
@@ -49,6 +51,7 @@ public final class Erc8517 {
   static final long HARDENED_OFFSET = 1L << 31;
   public static final int ROLE_VALIDATOR = 0;
   public static final int ROLE_BUILDER = 1;
+  public static final long INITIAL_GENERATION = 0;
   static final Bytes XMSS_SEED_INFO = Bytes.wrap("leanXMSS key".getBytes(US_ASCII));
   static final Bytes VRF_SEED_INFO = Bytes.wrap("VRF key".getBytes(US_ASCII));
 
@@ -61,10 +64,9 @@ public final class Erc8517 {
   private static final Pattern EIP2334_SIGNING_KEY_PATH =
       Pattern.compile("m/12381/3600/(\\d+)/0/0");
 
-  // An ERC-8517 validator account path, m/5326/3600/<chain_id>/0/<account>
-  private static final Pattern VALIDATOR_ACCOUNT_PATH =
-      Pattern.compile(
-          "m/" + PQ_PURPOSE + "/" + COIN_TYPE + "/(\\d+)/" + ROLE_VALIDATOR + "/(\\d+)");
+  // m/5326/3600/<chain_id>/<role>/<account>/<generation>
+  private static final Pattern ACCOUNT_PATH =
+      Pattern.compile("m/" + PQ_PURPOSE + "/" + COIN_TYPE + "/(\\d+)/(\\d+)/(\\d+)/(\\d+)");
 
   private Erc8517() {}
 
@@ -105,20 +107,26 @@ public final class Erc8517 {
   }
 
   /**
-   * The account seed at {@code m/5326/3600/<chainId>/<role>/<account>} of {@code seed}.
+   * The account seed at {@code m/5326/3600/<chainId>/<role>/<account>/<generation>} of {@code
+   * seed}.
    *
    * @throws IllegalArgumentException if the seed is not 16 to 64 bytes, {@code chainId} is not in
-   *     [1, 2^31), {@code role} is not a validator or builder, or {@code account} is not in [0,
-   *     2^31)
+   *     [1, 2^31), {@code role} is not a validator or builder, or {@code account} or {@code
+   *     generation} is not in [0, 2^31)
    */
   public static Bytes32 deriveAccountSeed(
-      final Bytes seed, final long chainId, final int role, final long account) {
+      final Bytes seed,
+      final long chainId,
+      final int role,
+      final long account,
+      final long generation) {
     checkArgument(
         isValidChainId(chainId), "ERC-8517 chain ID must be in [1, 2^31), but is %s", chainId);
     checkArgument(
         role == ROLE_VALIDATOR || role == ROLE_BUILDER, "Unsupported ERC-8517 role %s", role);
     Node node = masterNode(seed);
-    for (final long index : new long[] {PQ_PURPOSE, COIN_TYPE, chainId, role, account}) {
+    for (final long index :
+        new long[] {PQ_PURPOSE, COIN_TYPE, chainId, role, account, generation}) {
       node = childNode(node, index);
     }
     return node.key();
@@ -164,24 +172,28 @@ public final class Erc8517 {
   }
 
   /**
-   * The account index of an ERC-8517 validator account path {@code
-   * m/5326/3600/<chain_id>/0/<account>}, as an ERC-8519 keystore names it. Empty for any other
-   * path, or a chain ID or account outside [0, 2^31).
+   * The parts of an ERC-8517 account path {@code
+   * m/5326/3600/<chain_id>/<role>/<account>/<generation>}, as an ERC-8519 keystore names it. Empty
+   * for any other path, such as one without a generation, or a part outside [0, 2^31).
    */
-  public static Optional<Long> validatorAccountOfPath(final String path) {
-    if (path == null) {
+  public static Optional<AccountPath> parseAccountPath(final String path) {
+    final Matcher matcher = ACCOUNT_PATH.matcher(path);
+    if (!matcher.matches()) {
       return Optional.empty();
     }
-    final Matcher matcher = VALIDATOR_ACCOUNT_PATH.matcher(path.trim());
-    if (!matcher.matches()
-        || matcher.group(1).length() > 10
-        || matcher.group(2).length() > 10
-        || Long.parseLong(matcher.group(1)) >= HARDENED_OFFSET) {
-      return Optional.empty();
+    final long[] parts = new long[matcher.groupCount()];
+    for (int i = 0; i < parts.length; i++) {
+      final String part = matcher.group(i + 1);
+      if (part.length() > 10 || Long.parseLong(part) >= HARDENED_OFFSET) {
+        return Optional.empty();
+      }
+      parts[i] = Long.parseLong(part);
     }
-    final long account = Long.parseLong(matcher.group(2));
-    return account < HARDENED_OFFSET ? Optional.of(account) : Optional.empty();
+    return Optional.of(new AccountPath(parts[0], parts[1], parts[2], parts[3]));
   }
+
+  /** An account path: which keys of a mnemonic an account seed gives. */
+  public record AccountPath(long chainId, long role, long account, long generation) {}
 
   /** HKDF-Expand (RFC 5869) with SHA-256. */
   static Bytes hkdfExpand(final Bytes prk, final Bytes info, final int length) {

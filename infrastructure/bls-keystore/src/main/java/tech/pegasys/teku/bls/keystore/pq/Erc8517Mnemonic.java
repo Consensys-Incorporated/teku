@@ -56,10 +56,13 @@ public final class Erc8517Mnemonic {
     }
   }
 
-  /** The seeds of validator {@code account}: account seed {@code m/5326/3600/<chain>/0/<i>}. */
+  /**
+   * The first seeds of validator {@code account}: account seed {@code m/5326/3600/<chain>/0/<i>/0}.
+   */
   public PqValidatorSeeds validatorSeeds(final long account) {
     return Erc8517.validatorSeeds(
-        Erc8517.deriveAccountSeed(seed, chainId, Erc8517.ROLE_VALIDATOR, account));
+        Erc8517.deriveAccountSeed(
+            seed, chainId, Erc8517.ROLE_VALIDATOR, account, Erc8517.INITIAL_GENERATION));
   }
 
   @Override

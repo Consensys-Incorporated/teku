@@ -57,12 +57,13 @@ public final class Erc8517Seed {
   }
 
   /**
-   * The seeds of the validator at {@code account} on the network with {@code chainId}: the seeds
-   * expanded from its account seed at {@code m/5326/3600/<chainId>/0/<account>}.
+   * The first seeds of the validator at {@code account} on the network with {@code chainId}: the
+   * seeds expanded from its account seed at {@code m/5326/3600/<chainId>/0/<account>/0}.
    */
   public PqValidatorSeeds validatorSeeds(final long chainId, final long account) {
     final Bytes32 accountSeed =
-        Erc8517.deriveAccountSeed(seed, chainId, Erc8517.ROLE_VALIDATOR, account);
+        Erc8517.deriveAccountSeed(
+            seed, chainId, Erc8517.ROLE_VALIDATOR, account, Erc8517.INITIAL_GENERATION);
     return Erc8517.validatorSeeds(accountSeed);
   }
 

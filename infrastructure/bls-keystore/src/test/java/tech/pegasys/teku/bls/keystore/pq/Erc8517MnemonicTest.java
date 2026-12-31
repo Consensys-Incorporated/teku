@@ -25,7 +25,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class Erc8517MnemonicTest {
-  // The default ethereum-package mnemonic and chain ID, with the pq-devnet-2 spec's check values
+  // The default ethereum-package mnemonic and chain ID, with check values from ERC-8517's
+  // reference code
   private static final String DEVNET_MNEMONIC =
       "giant issue aisle success illegal bike spike question tent bar rely arctic volcano long"
           + " crawl hungry vocal artwork sniff fantasy very lucky have athlete";
@@ -39,13 +40,13 @@ class Erc8517MnemonicTest {
         .isEqualTo(
             new PqValidatorSeeds(
                 Bytes32.fromHexString(
-                    "0xb4d657dc50d99079133fae51fcc31fad26ec6b0c015fa5935996a3cebe3f92ce"),
+                    "0xf4bba5841818d70d819165f08be97dca2b8c04d0521ae32f99e2dae850fe395e"),
                 Bytes32.fromHexString(
-                    "0x8f08bcd86f555c7254b14cb2f9b35afaea02a09eb79e7c60b59d11ec9f5ca9fa")));
+                    "0x0e9cfb3775e75f766d2bd88b80e60547a18d20d7d242bb9056243d21936eec5c")));
     assertThat(mnemonic.validatorSeeds(1).xmssSeed())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0xb6903608efa51df64db66792d6000d31fc2d5b95e1f7ed53a8dc203bc1838cb1"));
+                "0x709b985b39c3ea2633cb64b3705a85d6dfe67f056d3e46ba7860f52c421dfd9e"));
   }
 
   @Test

@@ -237,7 +237,7 @@ class Erc8519ValidatorLoadingTest {
     final Path published = publishedDir.resolve("keys.xmss");
     Files.write(published, Bytes.concatenate(records).toArrayUnsafe());
     final PublishedXmssCaches caches = spy(new PublishedXmssCaches(published.toUri(), ranges));
-    writeKeystore(xmssPublicKey, "m/5326/3600/3151908/0/2");
+    writeKeystore(xmssPublicKey, "m/5326/3600/3151908/0/2/0");
 
     final Validator validator =
         loadValidator(
@@ -318,7 +318,7 @@ class Erc8519ValidatorLoadingTest {
   }
 
   private Path writeKeystore(final Bytes xmssPublicKey) throws Exception {
-    return writeKeystore(xmssPublicKey, "m/5326/3600/1/0/0");
+    return writeKeystore(xmssPublicKey, "m/5326/3600/1/0/0/0");
   }
 
   // As pq-keys writes them: 0x<pubkey>.json, and its password with a line ending

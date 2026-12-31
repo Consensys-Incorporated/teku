@@ -24,7 +24,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class Erc8517SeedTest {
 
-  // The default ethereum-package mnemonic, which the pq-devnet-2 spec's check values use
+  // The default ethereum-package mnemonic, with check values from ERC-8517's reference code
   private static final String DEVNET_MNEMONIC =
       "giant issue aisle success illegal bike spike question tent bar rely arctic volcano long"
           + " crawl hungry vocal artwork sniff fantasy very lucky have athlete";
@@ -32,12 +32,12 @@ class Erc8517SeedTest {
   private static final PqValidatorSeeds DEVNET_ACCOUNT_1 =
       new PqValidatorSeeds(
           Bytes32.fromHexString(
-              "0xb6903608efa51df64db66792d6000d31fc2d5b95e1f7ed53a8dc203bc1838cb1"),
+              "0x709b985b39c3ea2633cb64b3705a85d6dfe67f056d3e46ba7860f52c421dfd9e"),
           Bytes32.fromHexString(
-              "0x7982f43ebd688c15a05996ac701abbf8968821a2753ec5d66f30b68971d2292d"));
+              "0x51ba069682a45b11a149e8dca3f084d373e12fdd517e06a845071fbf5570ded7"));
 
   @Test
-  void validatorSeeds_matchPqDevnet2CheckValues() {
+  void validatorSeeds_matchTheReferenceCode() {
     assertThat(Erc8517Seed.fromMnemonic(DEVNET_MNEMONIC).validatorSeeds(DEVNET_CHAIN_ID, 1))
         .isEqualTo(DEVNET_ACCOUNT_1);
   }

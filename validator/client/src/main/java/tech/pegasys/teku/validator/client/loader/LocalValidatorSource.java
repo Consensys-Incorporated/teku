@@ -42,6 +42,7 @@ import tech.pegasys.teku.bls.keystore.KeyStoreLoader;
 import tech.pegasys.teku.bls.keystore.KeyStoreValidationException;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
 import tech.pegasys.teku.bls.keystore.pq.Erc8517;
+import tech.pegasys.teku.bls.keystore.pq.Erc8517.AccountPath;
 import tech.pegasys.teku.bls.keystore.pq.Erc8519Keystore;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
@@ -398,7 +399,11 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
 
     @Override
     public Optional<Long> getPqAccount() {
-      return Erc8517.validatorAccountOfPath(keystore.getPath());
+      // The published caches hold the first keys of each account
+      return Erc8517.parseAccountPath(keystore.getPath())
+          .filter(path -> path.role() == Erc8517.ROLE_VALIDATOR)
+          .filter(path -> path.generation() == Erc8517.INITIAL_GENERATION)
+          .map(AccountPath::account);
     }
 
     @Override

@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import tech.pegasys.teku.bls.keystore.pq.Erc8517.AccountPath;
 
 class Erc8517Test {
 
@@ -33,7 +34,7 @@ class Erc8517Test {
           + " about";
   private static final Bytes TREZOR_SEED = Erc8517.mnemonicToSeed(ABANDON_MNEMONIC, "TREZOR");
 
-  // The default ethereum-package mnemonic, which the pq-devnet-2 spec's check values use
+  // The default ethereum-package mnemonic, with check values from ERC-8517's reference code
   private static final String DEVNET_MNEMONIC =
       "giant issue aisle success illegal bike spike question tent bar rely arctic volcano long"
           + " crawl hungry vocal artwork sniff fantasy very lucky have athlete";
@@ -87,27 +88,31 @@ class Erc8517Test {
                 "0x3f1a9d39e9ecb890cc8f41786055e60eef457d02d00c3f330379057556eb5965"));
   }
 
-  // ERC-8517 Test Cases 0, 1 and 3, from the mnemonic with passphrase "TREZOR"
-  @ParameterizedTest(name = "chain {0}, role {1}, account {2}")
+  // ERC-8517 Test Cases 0, 1, 3 and 5, from the mnemonic with passphrase "TREZOR"
+  @ParameterizedTest(name = "chain {0}, account {1}, generation {2}")
   @CsvSource({
-    "1, 0, 0, 0x78897286a417216b2c8fed7023496767bff03e25ce194c3c8123ab1a93feaed1,"
-        + " 0xaa81fb7ad2abaadad451a643181480e0c96b3edbfd71a09aea5fe5032072227e,"
-        + " 0xe5048c4e07939596458c5b78ce63143c8ba44d228254ab5d8e8325349d740b42",
-    "1, 0, 1, 0x6f2f82f43e691d722ec3b2c3c6acd4e27e171089c32147e5b9287d18be9c34c1,"
-        + " 0x635f163bd9e56ed4bfd6728a222848d9b165dc239f14addaa92f0831549555bb,"
-        + " 0x8d3511f06d95a8e1a6ec04693bb5ad23c6315981472872529f70ef95795f528b",
-    "560048, 0, 0, 0x0c605f1757ec93579bd21b36fc405485831805b12c83f7192a6d8e2e2288f029,"
-        + " 0x0e3230b57757ab5f11b934431ddf1e487ef36d66bbd334b00aec0e70f95345ea,"
-        + " 0x170aed89e7a5927d5d51f4879f26c35f20fc09fdc4d921bae4e9decd336b8e53"
+    "1, 0, 0, 0xee1d40066f53bd0d20a88ab57c1280de92664310e9d761cbbdaeca74a4f423ee,"
+        + " 0xba3b36677abd2e43ea745ce0e5edb213f30ed7d9e57d12af13108bfca66f4143,"
+        + " 0xe1519a65ee50baa9d450c011348cc35676a172de941b5f38b627e104001ede12",
+    "1, 1, 0, 0x608358cb660b25413ae950b20d1b48a247e48b4639cb367d9d7e0864949217ac,"
+        + " 0xc8d90e161986b65ba4006bde8028cdb6d6e4a48fa7d5deaea918a41024d93da4,"
+        + " 0x0456e2076e24bd7881540204d23594b8531e75fdbcd63e03013b56b90efc3149",
+    "560048, 0, 0, 0x18a45e80de0890e3fd960d7c292d99d1f1e47c2f718ca3519a3882765a58374e,"
+        + " 0x77b9c9d51131b2838a1925b1a96b13a8d4365ab2d7422d2ce09cad8b0164101a,"
+        + " 0x895afc24e4eb57281c848149244f667446b10ad73f327e0eb5e60471563b4fed",
+    "1, 0, 1, 0x43068227ffb4a0eccf2aa741137bcfce1def34d269be0061751daabdf7e4572e,"
+        + " 0x8d256532b45f1ce581becdb15f4f91c2044bc79d2414d8a0326bdc337c4c51cc,"
+        + " 0xb233521492f5a56d01591f0b6ed089747049dd5eee459c581a55858051ee273d"
   })
   void deriveSeeds_matchValidatorTestCases(
       final long chainId,
-      final int role,
       final long account,
+      final long generation,
       final String accountSeed,
       final String xmssSeed,
       final String vrfSeed) {
-    final Bytes32 derived = Erc8517.deriveAccountSeed(TREZOR_SEED, chainId, role, account);
+    final Bytes32 derived =
+        Erc8517.deriveAccountSeed(TREZOR_SEED, chainId, ROLE_VALIDATOR, account, generation);
     assertThat(derived).isEqualTo(Bytes32.fromHexString(accountSeed));
     assertThat(Erc8517.deriveXmssSeed(derived)).isEqualTo(Bytes32.fromHexString(xmssSeed));
     assertThat(Erc8517.deriveVrfSeed(derived)).isEqualTo(Bytes32.fromHexString(vrfSeed));
@@ -116,54 +121,58 @@ class Erc8517Test {
   @Test
   void deriveSeeds_matchBuilderTestCase() {
     // ERC-8517 Test Case 2: a builder has only a leanXMSS seed
-    final Bytes32 accountSeed = Erc8517.deriveAccountSeed(TREZOR_SEED, 1, ROLE_BUILDER, 0);
+    final Bytes32 accountSeed = Erc8517.deriveAccountSeed(TREZOR_SEED, 1, ROLE_BUILDER, 0, 0);
     assertThat(accountSeed)
         .isEqualTo(
             Bytes32.fromHexString(
-                "0xc7e588290de2bacb01c12a2fdab2e5cb7d92d3eaa0ca7dd4964cc5dadc0004c6"));
+                "0x470b58a1f4c83393bb23a1624580572e97498ee71db90638020242ba5e32dfb8"));
     assertThat(Erc8517.deriveXmssSeed(accountSeed))
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x00d635c0a0c0ff0790158dde24c629ccfdf0e91ee5d3d871fc902a470b68c203"));
+                "0x52789e0af71ff8a311bb238c676102c07041405c3459462593751183b1914791"));
   }
 
   @Test
-  void deriveSeeds_matchLargestChainIdAndAccountTestCase() {
-    // ERC-8517 Test Case 4: a raw 32-byte seed, chain ID and account 2^31 - 1
+  void deriveSeeds_matchLargestChainIdAccountAndGenerationTestCase() {
+    // ERC-8517 Test Case 4: a raw 32-byte seed, chain ID, account and generation 2^31 - 1
     final Bytes seed =
         Bytes.fromHexString("0x3141592653589793238462643383279502884197169399375105820974944592");
     final Bytes32 accountSeed =
-        Erc8517.deriveAccountSeed(seed, 2147483647L, ROLE_VALIDATOR, 2147483647L);
+        Erc8517.deriveAccountSeed(seed, 2147483647L, ROLE_VALIDATOR, 2147483647L, 2147483647L);
     assertThat(accountSeed)
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x467efb6bfc0ee03abf8895395464b3b44600de04dd19d1454ca105ddccc3d0c6"));
+                "0xee80d82949019113c4bac1dc6179d02ab0dcf2c2a57cf22a7e34af531d97097e"));
     assertThat(Erc8517.deriveXmssSeed(accountSeed))
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x3379ba16de185155bdb07f291453a6bd7892c2ec2bd18ee4133d849a38b29ca6"));
+                "0xa25e5720b4f13345f1dff03ef8ecb7498fe88160f0789260a253b24464345d24"));
     assertThat(Erc8517.deriveVrfSeed(accountSeed))
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x44c79c2244df1d8e6b4b30393e223681ed1e6f60c8d74640a63dcd7841b49ca6"));
+                "0x835f93ded2fcbf3503f479e018dcaa9a0746e637696a2c2b9530131665701239"));
   }
 
-  // The check values of the pq-devnet-2 spec: the default ethereum-package mnemonic, empty
-  // passphrase, chain ID 3151908, validator role
+  // Check values from ERC-8517's reference code: the default ethereum-package mnemonic, empty
+  // passphrase, chain ID 3151908, validator role, generation 0
   @ParameterizedTest(name = "account {0}")
   @CsvSource({
-    "0, 0x55fbb215782cdb01ef92bcbdea7b437a5515b505513175c63c89155c75204f8e,"
-        + " 0xb4d657dc50d99079133fae51fcc31fad26ec6b0c015fa5935996a3cebe3f92ce,"
-        + " 0x8f08bcd86f555c7254b14cb2f9b35afaea02a09eb79e7c60b59d11ec9f5ca9fa",
-    "1, 0xfd3783c0cad0af04cbca453c255fae510bb581569e125798d321be01fb45de13,"
-        + " 0xb6903608efa51df64db66792d6000d31fc2d5b95e1f7ed53a8dc203bc1838cb1,"
-        + " 0x7982f43ebd688c15a05996ac701abbf8968821a2753ec5d66f30b68971d2292d"
+    "0, 0x08ff642e4873042f298490810603a8818db998a1fd82c0a8caa0686251c638d5,"
+        + " 0xf4bba5841818d70d819165f08be97dca2b8c04d0521ae32f99e2dae850fe395e,"
+        + " 0x0e9cfb3775e75f766d2bd88b80e60547a18d20d7d242bb9056243d21936eec5c",
+    "1, 0xb4bac393b3e092e32f58782aee23825531d5eb32c0772522c9831388845e966e,"
+        + " 0x709b985b39c3ea2633cb64b3705a85d6dfe67f056d3e46ba7860f52c421dfd9e,"
+        + " 0x51ba069682a45b11a149e8dca3f084d373e12fdd517e06a845071fbf5570ded7"
   })
-  void deriveSeeds_matchPqDevnet2CheckValues(
+  void deriveSeeds_matchTheReferenceCode(
       final long account, final String accountSeed, final String xmssSeed, final String vrfSeed) {
     final Bytes32 derived =
         Erc8517.deriveAccountSeed(
-            Erc8517.mnemonicToSeed(DEVNET_MNEMONIC, ""), DEVNET_CHAIN_ID, ROLE_VALIDATOR, account);
+            Erc8517.mnemonicToSeed(DEVNET_MNEMONIC, ""),
+            DEVNET_CHAIN_ID,
+            ROLE_VALIDATOR,
+            account,
+            0);
     assertThat(derived).isEqualTo(Bytes32.fromHexString(accountSeed));
     final PqValidatorSeeds seeds = Erc8517.validatorSeeds(derived);
     assertThat(seeds.xmssSeed()).isEqualTo(Bytes32.fromHexString(xmssSeed));
@@ -199,7 +208,7 @@ class Erc8517Test {
   @ParameterizedTest(name = "chain ID {0}")
   @ValueSource(longs = {0, -1, 2147483648L, Long.MAX_VALUE})
   void deriveAccountSeed_refusesChainIdOutsideRange(final long chainId) {
-    assertThatThrownBy(() -> Erc8517.deriveAccountSeed(TREZOR_SEED, chainId, ROLE_VALIDATOR, 0))
+    assertThatThrownBy(() -> Erc8517.deriveAccountSeed(TREZOR_SEED, chainId, ROLE_VALIDATOR, 0, 0))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("chain ID");
   }
@@ -207,15 +216,24 @@ class Erc8517Test {
   @ParameterizedTest(name = "role {0}")
   @ValueSource(ints = {-1, 2, 3})
   void deriveAccountSeed_refusesUnsupportedRole(final int role) {
-    assertThatThrownBy(() -> Erc8517.deriveAccountSeed(TREZOR_SEED, 1, role, 0))
+    assertThatThrownBy(() -> Erc8517.deriveAccountSeed(TREZOR_SEED, 1, role, 0, 0))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("role");
+  }
+
+  @ParameterizedTest(name = "generation {0}")
+  @ValueSource(longs = {-1, 2147483648L, Long.MAX_VALUE})
+  void deriveAccountSeed_refusesGenerationOutsideRange(final long generation) {
+    assertThatThrownBy(
+            () -> Erc8517.deriveAccountSeed(TREZOR_SEED, 1, ROLE_VALIDATOR, 0, generation))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("child index");
   }
 
   @ParameterizedTest(name = "account {0}")
   @ValueSource(longs = {-1, 2147483648L, Long.MAX_VALUE})
   void deriveAccountSeed_refusesAccountOutsideRange(final long account) {
-    assertThatThrownBy(() -> Erc8517.deriveAccountSeed(TREZOR_SEED, 1, ROLE_VALIDATOR, account))
+    assertThatThrownBy(() -> Erc8517.deriveAccountSeed(TREZOR_SEED, 1, ROLE_VALIDATOR, account, 0))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("child index");
   }
@@ -255,13 +273,18 @@ class Erc8517Test {
 
   @ParameterizedTest(name = "{0}")
   @CsvSource({
-    "m/5326/3600/3151908/0/0, 0",
-    "m/5326/3600/3151908/0/12345, 12345",
-    "' m/5326/3600/1/0/7 ', 7",
-    "m/5326/3600/2147483647/0/2147483647, 2147483647"
+    "m/5326/3600/3151908/0/12345/0, 3151908, 0, 12345, 0",
+    "m/5326/3600/1/1/7/2, 1, 1, 7, 2",
+    "m/5326/3600/2147483647/0/2147483647/2147483647, 2147483647, 0, 2147483647, 2147483647"
   })
-  void validatorAccountOfPath_readsAccount(final String path, final long account) {
-    assertThat(Erc8517.validatorAccountOfPath(path)).contains(account);
+  void parseAccountPath_readsEveryPart(
+      final String path,
+      final long chainId,
+      final long role,
+      final long account,
+      final long generation) {
+    assertThat(Erc8517.parseAccountPath(path))
+        .contains(new AccountPath(chainId, role, account, generation));
   }
 
   @ParameterizedTest(name = "\"{0}\"")
@@ -269,23 +292,21 @@ class Erc8517Test {
       strings = {
         "",
         "m/5326/3600/3151908/0",
-        "m/5326/3600/3151908/1/0",
-        "m/5326/3600/3151908/0/0/0",
+        // An account path of before the generation was added
+        "m/5326/3600/3151908/0/0",
+        "m/5326/3600/3151908/0/0/0/0",
+        " m/5326/3600/3151908/0/0/0",
         "m/12381/3600/0/0/0",
-        "m/5326/60/3151908/0/0",
-        "m/5326/3600/3151908/0/2147483648",
-        "m/5326/3600/2147483648/0/0",
-        "m/5326/3600/3151908/0/99999999999",
-        "m/5326/3600/3151908/0/-1",
-        "m/5326/3600/3151908/0/x"
+        "m/5326/60/3151908/0/0/0",
+        "m/5326/3600/3151908/0/2147483648/0",
+        "m/5326/3600/3151908/0/0/2147483648",
+        "m/5326/3600/2147483648/0/0/0",
+        "m/5326/3600/3151908/0/99999999999/0",
+        "m/5326/3600/3151908/0/-1/0",
+        "m/5326/3600/3151908/0/x/0"
       })
-  void validatorAccountOfPath_rejectsOtherPaths(final String path) {
-    assertThat(Erc8517.validatorAccountOfPath(path)).isEmpty();
-  }
-
-  @Test
-  void validatorAccountOfPath_rejectsNull() {
-    assertThat(Erc8517.validatorAccountOfPath(null)).isEmpty();
+  void parseAccountPath_rejectsOtherPaths(final String path) {
+    assertThat(Erc8517.parseAccountPath(path)).isEmpty();
   }
 
   @Test
