@@ -118,11 +118,18 @@ public class ThrottlingTaskQueue implements TaskQueue {
         requestFuture = request.get();
       } catch (final Exception e) {
         target.completeExceptionally(e);
-        taskComplete();
+        inflightTaskCount.decrementAndGet();
         return;
       }
       requestFuture.propagateTo(target);
-      requestFuture.always(this::taskComplete);
+      if (requestFuture.isDone()) {
+        // Only release the slot. The loop in processQueuedTasks() that runs this task starts the
+        // next one. Doing that here would recurse and overflow the stack when a long queue of
+        // tasks completes immediately.
+        inflightTaskCount.decrementAndGet();
+      } else {
+        requestFuture.always(this::taskComplete);
+      }
     };
   }
 

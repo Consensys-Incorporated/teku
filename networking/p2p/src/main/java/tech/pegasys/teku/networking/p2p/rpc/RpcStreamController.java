@@ -14,9 +14,19 @@
 package tech.pegasys.teku.networking.p2p.rpc;
 
 import java.util.Optional;
+import tech.pegasys.teku.infrastructure.async.SafeFuture;
 
 public interface RpcStreamController<TOutgoingHandler extends RpcRequestHandler> {
   RpcStream getRpcStream();
+
+  /**
+   * Never completes exceptionally.
+   *
+   * @return A future completing when nothing more will be read from the stream, because the remote
+   *     closed its side or because the stream was closed for any reason. Data already read may
+   *     still be being processed at that point.
+   */
+  SafeFuture<Void> getReadCompleteFuture();
 
   Optional<TOutgoingHandler> getOutgoingRequestHandler();
 
