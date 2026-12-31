@@ -1,0 +1,34 @@
+{
+    "crypto": {
+        "kdf": {
+            "function": "pbkdf2",
+            "params": {
+                "dklen": 64,
+                "c": 262144,
+                "prf": "hmac-sha256",
+                "salt": "e1c1abd3a7d8834ed4cbc2a3fc06c25c069b436d8ec3245ced8ebba9c2ba7288"
+            },
+            "message": ""
+        },
+        "checksum": {
+            "function": "sha256",
+            "params": {},
+            "message": "ac27fcb66a942c3a144363b55a168e6cb68b0e98c70a24d930eb87f18df44190"
+        },
+        "cipher": {
+            "function": "aes-256-ctr",
+            "params": {
+                "iv": "8464b4ab65957a6ff69e6f86664e876f"
+            },
+            "message": "67d50f570d7397a9248f459ec6fedc95befca08af74fa59bc73bdddf09dcaa7a"
+        }
+    },
+    "description": "This is a test keystore for a builder that uses PBKDF2 to secure the secret.",
+    "scheme": "leanxmss",
+    "chain_id": 1,
+    "role": 1,
+    "pubkey": "ab64f6242ab6f940b5aef800a76804a47858437b985486d0f4e0a1d95a0e2042faa5c5693cd3702c",
+    "path": "m/5326/3600/1/1/0/0",
+    "uuid": "4cd4b4de-6875-4032-95e6-0c0920d4ea32",
+    "version": 5
+}

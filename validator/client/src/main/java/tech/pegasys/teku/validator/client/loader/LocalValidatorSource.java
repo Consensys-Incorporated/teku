@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.commons.lang3.tuple.Pair;
 import org.apache.logging.log4j.LogManager;
@@ -64,6 +65,10 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
   private static final Logger LOG = LogManager.getLogger();
   private static final Bytes PLACEHOLDER_KEY_DOMAIN =
       Bytes.wrap("teku-erc8519-placeholder-bls-key".getBytes(UTF_8));
+  // Mainnet, Gnosis, LUKSO, Sepolia, Hoodi, Holesky and Chiado: not development networks, so
+  // ERC-8519 allows no pruned keys there
+  private static final Set<Long> PUBLIC_NETWORK_CHAIN_IDS =
+      Set.of(1L, 100L, 42L, 11155111L, 560048L, 17000L, 10200L);
 
   private final Spec spec;
   private final boolean validatorKeystoreLockingEnabled;
@@ -215,12 +220,13 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
 
   private ValidatorProvider createErc8519ValidatorProvider(
       final Erc8519Keystore keystore, final Path keystorePath, final Path passwordPath) {
-    final BLSPublicKey publicKey = placeholderBlsPublicKey(keystore.getPublicKey());
+    final Bytes xmssPublicKey = keystore.getKeys().publicKey();
+    final BLSPublicKey publicKey = placeholderBlsPublicKey(xmssPublicKey);
     final String password = loadPassword(passwordPath);
     LOG.info(
         "Loading PQ validator 0x{} from the ERC-8519 keystore {}; it has no BLS key, and Teku"
             + " refers to it by the placeholder BLS key {}",
-        keystore.getPublicKey().toUnprefixedHexString(),
+        xmssPublicKey.toUnprefixedHexString(),
         keystorePath,
         publicKey);
     localValidatorSourceMap.put(
@@ -378,13 +384,17 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
         if (validatorKeystoreLockingEnabled) {
           keystoreLocker.lockKeystore(keystoreFile);
         }
-        pqSeeds = Optional.of(keystore.decryptValidatorSeeds(password));
+        final long chainId = spec.getGenesisSpecConfig().getDepositChainId();
+        pqSeeds =
+            Optional.of(
+                keystore.decryptValidatorSeeds(
+                    password, chainId, !PUBLIC_NETWORK_CHAIN_IDS.contains(chainId)));
       } catch (final KeyStoreValidationException e) {
         keystoreLocker.unlockKeystore(keystoreFile);
         throw new InvalidConfigurationException(
-            "Failed to decrypt keystore " + keystoreFile + ". Check the password is correct.", e);
+            "Failed to load keystore " + keystoreFile + ": " + e.getMessage(), e);
       }
-      return new NoBlsKeySigner("0x" + keystore.getPublicKey().toUnprefixedHexString());
+      return new NoBlsKeySigner("0x" + keystore.getKeys().publicKey().toUnprefixedHexString());
     }
 
     @Override
@@ -394,14 +404,13 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
 
     @Override
     public Optional<Bytes> getXmssPublicKey() {
-      return Optional.of(keystore.getPublicKey());
+      return Optional.of(keystore.getKeys().publicKey());
     }
 
     @Override
     public Optional<Long> getPqAccount() {
       // The published caches hold the first keys of each account
       return Erc8517.parseAccountPath(keystore.getPath())
-          .filter(path -> path.role() == Erc8517.ROLE_VALIDATOR)
           .filter(path -> path.generation() == Erc8517.INITIAL_GENERATION)
           .map(AccountPath::account);
     }
@@ -410,7 +419,7 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
     public String toString() {
       return MoreObjects.toStringHelper(this)
           .add("keystoreFile", keystoreFile)
-          .add("xmssPublicKey", keystore.getPublicKey())
+          .add("xmssPublicKey", keystore.getKeys().publicKey())
           .add("publicKey", publicKey)
           .toString();
     }

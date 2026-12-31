@@ -45,6 +45,8 @@ import tech.pegasys.teku.bls.keystore.model.Pbkdf2Param;
 import tech.pegasys.teku.bls.keystore.model.Pbkdf2PseudoRandomFunction;
 import tech.pegasys.teku.bls.keystore.pq.Erc8517;
 import tech.pegasys.teku.bls.keystore.pq.Erc8519Keystore;
+import tech.pegasys.teku.bls.keystore.pq.Erc8519Keystore.Keys;
+import tech.pegasys.teku.bls.keystore.pq.Erc8519Keystore.VrfTree;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
@@ -80,21 +82,11 @@ class Erc8519ValidatorLoadingTest {
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
   private final KeystoreLocker keystoreLocker = mock(KeystoreLocker.class);
   private final KeyStoreFilesLocator keyStoreFilesLocator = mock(KeyStoreFilesLocator.class);
-  // Wrapped as ValidatorSourceFactory wraps it, since the loader only sees what the wrapper
-  // forwards
-  private final ValidatorSource validatorSource =
-      new SlashingProtectedValidatorSource(
-          new LocalValidatorSource(
-              spec,
-              true,
-              keystoreLocker,
-              keyStoreFilesLocator,
-              SYNC_RUNNER,
-              true,
-              Optional.empty()),
-          mock(SlashingProtector.class));
+  private final ValidatorSource validatorSource = validatorSource(spec);
   private final Bytes32 accountSeed = dataStructureUtil.randomBytes32();
   private final PqValidatorSeeds seeds = Erc8517.validatorSeeds(accountSeed);
+  private final long chainId = spec.getGenesisSpecConfig().getDepositChainId();
+  private final Bytes vrfRoot = dataStructureUtil.randomBytes(40);
 
   @TempDir Path keysDir;
   @TempDir Path cacheDir;
@@ -237,7 +229,7 @@ class Erc8519ValidatorLoadingTest {
     final Path published = publishedDir.resolve("keys.xmss");
     Files.write(published, Bytes.concatenate(records).toArrayUnsafe());
     final PublishedXmssCaches caches = spy(new PublishedXmssCaches(published.toUri(), ranges));
-    writeKeystore(xmssPublicKey, "m/5326/3600/3151908/0/2/0");
+    writeKeystore(xmssPublicKey, "m/5326/3600/5/0/2/0");
 
     final Validator validator =
         loadValidator(
@@ -275,7 +267,10 @@ class Erc8519ValidatorLoadingTest {
 
     assertThatThrownBy(provider::createSigner)
         .isInstanceOf(InvalidConfigurationException.class)
-        .hasMessage("Failed to decrypt keystore " + keystore + ". Check the password is correct.");
+        .hasMessage(
+            "Failed to load keystore "
+                + keystore
+                + ": The password of the ERC-8519 keystore is wrong, or the keystore was modified");
     verify(keystoreLocker).unlockKeystore(keystore);
   }
 
@@ -292,6 +287,48 @@ class Erc8519ValidatorLoadingTest {
                 + keystore
                 + ": Invalid ERC-8519 keystore: cipher function \"aes-128-ctr\" is not"
                 + " aes-256-ctr");
+  }
+
+  @Test
+  void refusesAKeystoreOfAnotherNetwork() throws Exception {
+    writeKeystore(dataStructureUtil.randomBytes(40));
+    final long otherChainId = chainId + 1;
+    final ValidatorProvider provider =
+        validatorSource(
+                TestSpecFactory.createMinimalPq(builder -> builder.depositChainId(otherChainId)))
+            .getAvailableValidators()
+            .getFirst();
+
+    assertThatThrownBy(provider::createSigner)
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageEndingWith(
+            "its key is of the network with chain ID %s, not %s", chainId, otherChainId);
+  }
+
+  @Test
+  void refusesPrunedKeysOnAPublicNetwork() throws Exception {
+    final long mainnet = 1;
+    writeKeystore(
+        new Keys(
+            mainnet, dataStructureUtil.randomBytes(40), 16, Optional.of(new VrfTree(vrfRoot, 20))),
+        "");
+    final ValidatorProvider provider =
+        validatorSource(TestSpecFactory.createMinimalPq(builder -> builder.depositChainId(mainnet)))
+            .getAvailableValidators()
+            .getFirst();
+
+    assertThatThrownBy(provider::createSigner)
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessageEndingWith("its keys are pruned, which only a development network allows");
+  }
+
+  // Wrapped as ValidatorSourceFactory wraps it, since the loader only sees what the wrapper
+  // forwards
+  private ValidatorSource validatorSource(final Spec spec) {
+    return new SlashingProtectedValidatorSource(
+        new LocalValidatorSource(
+            spec, true, keystoreLocker, keyStoreFilesLocator, SYNC_RUNNER, true, Optional.empty()),
+        mock(SlashingProtector.class));
   }
 
   private Validator loadValidator(final Optional<PqKeyFactory> pqKeyFactory) {
@@ -318,12 +355,17 @@ class Erc8519ValidatorLoadingTest {
   }
 
   private Path writeKeystore(final Bytes xmssPublicKey) throws Exception {
-    return writeKeystore(xmssPublicKey, "m/5326/3600/1/0/0/0");
+    return writeKeystore(xmssPublicKey, "m/5326/3600/5/0/0/0");
+  }
+
+  private Path writeKeystore(final Bytes xmssPublicKey, final String path) throws Exception {
+    return writeKeystore(
+        new Keys(chainId, xmssPublicKey, 16, Optional.of(new VrfTree(vrfRoot, 20))), path);
   }
 
   // As pq-keys writes them: 0x<pubkey>.json, and its password with a line ending
-  private Path writeKeystore(final Bytes xmssPublicKey, final String path) throws Exception {
-    final Path keystore = keysDir.resolve(xmssPublicKey.toHexString() + ".json");
+  private Path writeKeystore(final Keys keys, final String path) throws Exception {
+    final Path keystore = keysDir.resolve(keys.publicKey().toHexString() + ".json");
     Files.writeString(
         keystore,
         Erc8519Keystore.encrypt(
@@ -332,7 +374,7 @@ class Erc8519ValidatorLoadingTest {
             new Pbkdf2Param(
                 64, 1, Pbkdf2PseudoRandomFunction.HMAC_SHA256, dataStructureUtil.randomBytes32()),
             dataStructureUtil.randomBytes(16),
-            xmssPublicKey,
+            keys,
             path,
             UUID.randomUUID(),
             ""),
