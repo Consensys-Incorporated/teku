@@ -20,9 +20,8 @@ import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 /**
- * The validators that attest in an epoch: the core, in core rank order (best first) as of the last
- * update that ranked it, and the orbit, sorted by validator index and drawn from {@link
- * #getOrbitCandidateCount()} candidates.
+ * The validators that attest in an epoch: the core, and the orbit drawn from {@link
+ * #getOrbitCandidateCount()} candidates, each sorted by validator index.
  */
 public class AttestingSet
     extends Container4<AttestingSet, SszUInt64, SszUInt64List, SszUInt64List, SszUInt64> {

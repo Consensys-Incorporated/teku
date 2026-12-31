@@ -78,9 +78,9 @@ class AttestingSetsTest {
         post,
         5,
         List.of(
-            61, 46, 31, 16, 1, 62, 47, 17, 2, 63, 33, 18, 3, 49, 34, 19, 35, 51, 21, 6, 37, 22, 53,
-            38, 23, 54, 39, 55, 25, 41, 26, 11, 57, 42, 27, 58, 43, 13, 59, 29, 14, 45, 15, 10, 30,
-            50),
+            1, 2, 3, 6, 10, 11, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 29, 30, 31, 33,
+            34, 35, 37, 38, 39, 41, 42, 43, 45, 46, 47, 49, 50, 51, 53, 54, 55, 57, 58, 59, 61, 62,
+            63),
         List.of(0, 8, 20, 28, 36, 56),
         15);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(141 * ETH));
@@ -98,9 +98,9 @@ class AttestingSetsTest {
         post,
         5,
         List.of(
-            61, 46, 31, 16, 1, 62, 47, 32, 17, 2, 63, 48, 33, 18, 3, 49, 34, 19, 4, 35, 51, 36, 21,
-            6, 52, 37, 22, 53, 38, 23, 8, 54, 39, 24, 55, 25, 56, 41, 26, 11, 57, 42, 27, 12, 58,
-            43, 28, 13),
+            1, 2, 3, 4, 6, 8, 11, 12, 13, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 31, 32,
+            33, 34, 35, 36, 37, 38, 39, 41, 42, 43, 46, 47, 48, 49, 51, 52, 53, 54, 55, 56, 57, 58,
+            61, 62, 63),
         List.of(0, 15, 20, 30, 59, 60),
         13);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.ZERO);
@@ -136,7 +136,7 @@ class AttestingSetsTest {
 
     final BeaconStatePq post = update(state);
 
-    assertAttestingSet(post, 11, List.of(61, 46, 31), List.of(10, 13, 17, 24, 27, 51), 57);
+    assertAttestingSet(post, 11, List.of(31, 46, 61), List.of(10, 13, 17, 24, 27, 51), 57);
     assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(210 * ETH));
     assertThat(post.hashTreeRoot())
         .isEqualTo(root("0x926fbd34efefc3e56fd43556b0d28823360e97ef0112406c484c8364f92b35f8"));

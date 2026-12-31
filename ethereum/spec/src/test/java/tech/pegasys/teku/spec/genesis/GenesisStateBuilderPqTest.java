@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeAll;
@@ -43,11 +44,6 @@ import tech.pegasys.teku.xmss.XmssPublicKey;
  */
 class GenesisStateBuilderPqTest {
   private static final Spec SPEC = TestSpecFactory.createMinimalPq();
-  private static final List<Integer> GENESIS_CORE =
-      List.of(
-          7, 12, 55, 56, 10, 50, 1, 40, 4, 11, 46, 15, 13, 23, 52, 39, 58, 5, 21, 16, 32, 30, 22,
-          63, 34, 19, 28, 2, 44, 29, 3, 14, 60, 48, 24, 27, 53, 38, 26, 59, 42, 36, 25, 54, 49, 51,
-          0, 37, 61, 9, 41, 43, 33, 35, 6, 57, 17, 8, 31, 20, 18, 62, 47, 45);
   private static BeaconStatePq genesis;
 
   @BeforeAll
@@ -114,13 +110,13 @@ class GenesisStateBuilderPqTest {
   }
 
   @Test
-  void putsEveryValidatorInTheCoreOfTheFirstTwoEpochsInRankOrder() {
+  void putsEveryValidatorInTheCoreOfTheFirstTwoEpochsInIndexOrder() {
     final int attestingSetEpochs = genesis.getAttestingSets().size();
     for (int epoch = 0; epoch < 2; epoch++) {
       final AttestingSet attestingSet = genesis.getAttestingSets().get(epoch % attestingSetEpochs);
       assertThat(attestingSet.getEpoch()).isEqualTo(UInt64.valueOf(epoch));
       assertThat(attestingSet.getCore().asListUnboxed())
-          .containsExactlyElementsOf(GENESIS_CORE.stream().map(UInt64::valueOf).toList());
+          .containsExactlyElementsOf(IntStream.range(0, 64).mapToObj(UInt64::valueOf).toList());
       assertThat(attestingSet.getOrbit()).isEmpty();
     }
     assertThat(genesis.getProposerLookahead().asListUnboxed())

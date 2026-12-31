@@ -86,7 +86,7 @@ public class AttestingSets {
 
   /**
    * compute_core_indices_and_update_churn: update the core entry balance and return the core of
-   * {@code epoch}, in rank order.
+   * {@code epoch}, in the order of its indices.
    *
    * <p>Core validators stay while active, slashed ones until their exit epoch. The target core is
    * the top CORE_SIZE by rank of the core and the non-exiting candidates. Its validators outside
@@ -99,25 +99,19 @@ public class AttestingSets {
   public IntList computeCoreIndicesAndUpdateChurn(
       final MutableBeaconStatePq state, final UInt64 epoch) {
     final SszList<Validator> validators = state.getValidators();
-    final IntList previousCore = new IntArrayList();
-    beaconStateAccessors
-        .getAttestingSet(state, epoch.minus(1))
-        .getCore()
-        .streamUnboxed()
-        .forEach(index -> previousCore.add(index.intValue()));
+    final IntList previousCore = getCore(state, epoch.minus(1));
 
     // Core validators stay while active, slashed ones until their exit epoch
-    final IntList stayingInOrder = new IntArrayList();
+    final IntSet core = new IntOpenHashSet();
     for (final int index : previousCore) {
       if (beaconStateAccessors.isActiveValidator(validators.get(index), epoch)) {
-        stayingInOrder.add(index);
+        core.add(index);
       }
     }
-    final IntSet core = new IntOpenHashSet(stayingInOrder);
 
     // During an inactivity leak no validator enters a non-empty core
     if (beaconStateAccessors.isInactivityLeak(state) && !core.isEmpty()) {
-      return stayingInOrder;
+      return sortByIndex(core);
     }
     UInt64 budget =
         state.getCoreEntryBalance().plus(beaconStateAccessors.getCoreEntryChurnLimit(state));
@@ -166,7 +160,31 @@ public class AttestingSets {
 
     final IntSet newCore = new IntOpenHashSet(staying);
     newCore.addAll(admitted);
-    return IntList.of(sortByRank(newCore, ranks));
+    return sortByIndex(newCore);
+  }
+
+  /** The top CORE_SIZE non-exiting candidates by rank, in the order of their indices. */
+  private IntList computeRankedCore(final MutableBeaconStatePq state, final UInt64 epoch) {
+    final SszList<Validator> validators = state.getValidators();
+    final IntSet eligible = new IntOpenHashSet();
+    for (final int index : beaconStateAccessors.getAttestingCandidates(state, epoch)) {
+      if (validators.get(index).getExitEpoch().equals(FAR_FUTURE_EPOCH)) {
+        eligible.add(index);
+      }
+    }
+    final int[] ranked = sortByRank(eligible, beaconStateAccessors.getCoreRanks(state, epoch));
+    final int[] core = Arrays.copyOf(ranked, Math.min(ranked.length, specConfig.getCoreSize()));
+    Arrays.sort(core);
+    return IntList.of(core);
+  }
+
+  private IntList getCore(final MutableBeaconStatePq state, final UInt64 epoch) {
+    return IntArrayList.toList(
+        beaconStateAccessors
+            .getAttestingSet(state, epoch)
+            .getCore()
+            .streamUnboxed()
+            .mapToInt(UInt64::intValue));
   }
 
   /**
@@ -185,16 +203,7 @@ public class AttestingSets {
               previousEpoch.mod(attestingSetEpochs).intValue(),
               attestingSetSchema.create(previousEpoch, List.of(), List.of(), UInt64.ZERO));
     }
-    final SszList<Validator> validators = state.getValidators();
-    final IntSet eligible = new IntOpenHashSet();
-    for (final int index : beaconStateAccessors.getAttestingCandidates(state, epoch)) {
-      if (validators.get(index).getExitEpoch().equals(FAR_FUTURE_EPOCH)) {
-        eligible.add(index);
-      }
-    }
-    final int[] ranked = sortByRank(eligible, beaconStateAccessors.getCoreRanks(state, epoch));
-    final IntList core =
-        IntList.of(Arrays.copyOf(ranked, Math.min(ranked.length, specConfig.getCoreSize())));
+    final IntList core = computeRankedCore(state, epoch);
     final IntSet coreIndices = new IntOpenHashSet(core);
     for (final UInt64 nextEpoch : List.of(epoch, epoch.plus(1))) {
       final IntList orbitCandidates = new IntArrayList();
@@ -242,6 +251,10 @@ public class AttestingSets {
         .sorted(Comparator.naturalOrder())
         .mapToInt(CoreRank::index)
         .toArray();
+  }
+
+  private static IntList sortByIndex(final IntSet indices) {
+    return IntList.of(indices.intStream().sorted().toArray());
   }
 
   private static List<UInt64> toUInt64List(final IntList indices) {
