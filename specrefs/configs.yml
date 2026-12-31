@@ -1,3 +1,12 @@
+- name: ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR#izar
+  sources:
+    - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/configs/mainnet.yaml
+      search: "ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR:"
+  spec: |
+    <spec config_var="ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR" fork="izar" hash="1a4c279a">
+    ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR: Uint64 = 2048
+    </spec>
+
 - name: AGGREGATE_DUE_BPS#phase0
   sources:
     - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/configs/mainnet.yaml
@@ -223,6 +232,15 @@
   spec: |
     <spec config_var="CONTRIBUTION_DUE_BPS_GLOAS" fork="gloas" hash="d21d5478">
     CONTRIBUTION_DUE_BPS_GLOAS: Uint64 = 5000
+    </spec>
+
+- name: CORE_ENTRY_CHURN_LIMIT_QUOTIENT#izar
+  sources:
+    - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/configs/mainnet.yaml
+      search: "CORE_ENTRY_CHURN_LIMIT_QUOTIENT:"
+  spec: |
+    <spec config_var="CORE_ENTRY_CHURN_LIMIT_QUOTIENT" fork="izar" hash="2075acb5">
+    CORE_ENTRY_CHURN_LIMIT_QUOTIENT: Uint64 = 32768
     </spec>
 
 - name: CUSTODY_REQUIREMENT#fulu

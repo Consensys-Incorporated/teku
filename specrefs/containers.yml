@@ -2361,6 +2361,31 @@
         LIMIT = MAX_BLOB_COMMITMENTS_PER_BLOCK
     </spec>
 
+- name: LegacyBuilderDepositRequest#izar
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/gloas/BuilderDepositRequest.java
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/gloas/BuilderDepositRequestSchema.java
+  spec: |
+    <spec container="LegacyBuilderDepositRequest" fork="izar" hash="ad705df0">
+    class LegacyBuilderDepositRequest(Container):
+        pubkey: Bytes48
+        withdrawal_credentials: Bytes32
+        amount: Gwei
+        signature: Bytes96
+    </spec>
+
+- name: LegacyBuilderDepositRequests#izar
+  sources: []
+  spec: |
+    <spec container="LegacyBuilderDepositRequests" fork="izar" hash="02fbad0e">
+    class LegacyBuilderDepositRequests(ProgressiveList[LegacyBuilderDepositRequest]):
+        """
+        The legacy builder deposit requests pertaining to a single execution payload.
+        """
+
+        LIMIT = MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD
+    </spec>
+
 - name: LightClientBootstrap#altair
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/lightclient/LightClientBootstrap.java
@@ -2888,6 +2913,30 @@
         LIMIT = None
     </spec>
 
+- name: PendingValidatorDeposit#izar
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/state/versions/pq/PendingValidatorDeposit.java
+  spec: |
+    <spec container="PendingValidatorDeposit" fork="izar" hash="448105ce">
+    class PendingValidatorDeposit(Container):
+        pubkey: XMSSPubkey
+        vrf_root: VRFRoot
+        execution_address: ExecutionAddress
+        max_effective_balance: Gwei
+        amount: Gwei
+        slot: Slot
+    </spec>
+
+- name: PendingValidatorDeposits#izar
+  sources: []
+  spec: |
+    <spec container="PendingValidatorDeposits" fork="izar" hash="512fe586">
+    class PendingValidatorDeposits(ProgressiveList[PendingValidatorDeposit]):
+        """Validator deposit requests awaiting epoch processing."""
+
+        LIMIT = None
+    </spec>
+
 - name: PowBlock#bellatrix
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/PowBlock.java
@@ -3372,6 +3421,31 @@
         activation_epoch: Epoch
         exit_epoch: Epoch
         withdrawable_epoch: Epoch
+    </spec>
+
+- name: ValidatorDepositRequest#izar
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/pq/ValidatorDepositRequest.java
+  spec: |
+    <spec container="ValidatorDepositRequest" fork="izar" hash="ec870e26">
+    class ValidatorDepositRequest(Container):
+        pubkey: XMSSPubkey
+        vrf_root: VRFRoot
+        execution_address: ExecutionAddress
+        max_effective_balance: Gwei
+        amount: Gwei
+    </spec>
+
+- name: ValidatorDepositRequests#izar
+  sources: []
+  spec: |
+    <spec container="ValidatorDepositRequests" fork="izar" hash="ff0c02a3">
+    class ValidatorDepositRequests(ProgressiveList[ValidatorDepositRequest]):
+        """
+        The validator deposit requests pertaining to a single execution payload.
+        """
+
+        LIMIT = MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD
     </spec>
 
 - name: ValidatorPQRegistration#heze

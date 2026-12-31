@@ -21,6 +21,15 @@
     BASIS_POINTS: Uint64 = 10000
     </spec>
 
+- name: BLS_VALIDATOR_VERSION#izar
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/constants/PqConstants.java
+      search: BLS_VALIDATOR_VERSION =
+  spec: |
+    <spec constant_var="BLS_VALIDATOR_VERSION" fork="izar" hash="abbcf2f9">
+    BLS_VALIDATOR_VERSION: Uint8 = 0
+    </spec>
+
 - name: BLS_WITHDRAWAL_PREFIX#phase0
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/constants/WithdrawalPrefixes.java
@@ -39,6 +48,15 @@
     BUILDER_DEPOSIT_REQUEST_TYPE: Bytes1 = "0x03"
     </spec>
 
+- name: BUILDER_DEPOSIT_REQUEST_TYPE#izar
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/pq/BuilderDepositRequestPq.java
+      search: REQUEST_TYPE =
+  spec: |
+    <spec constant_var="BUILDER_DEPOSIT_REQUEST_TYPE" fork="izar" hash="e2b209a9">
+    BUILDER_DEPOSIT_REQUEST_TYPE: Bytes1 = "0x08"
+    </spec>
+
 - name: BUILDER_EXIT_REQUEST_TYPE#gloas
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/gloas/BuilderExitRequest.java
@@ -46,6 +64,15 @@
   spec: |
     <spec constant_var="BUILDER_EXIT_REQUEST_TYPE" fork="gloas" hash="56bfbe0d">
     BUILDER_EXIT_REQUEST_TYPE: Bytes1 = "0x04"
+    </spec>
+
+- name: BUILDER_INDEX_DEPOSIT_REFUND#izar
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/constants/PqConstants.java
+      search: BUILDER_INDEX_DEPOSIT_REFUND =
+  spec: |
+    <spec constant_var="BUILDER_INDEX_DEPOSIT_REFUND" fork="izar" hash="365ad967">
+    BUILDER_INDEX_DEPOSIT_REFUND: BuilderIndex = BUILDER_INDEX_FLAG - 1
     </spec>
 
 - name: BUILDER_INDEX_FLAG#gloas
@@ -109,6 +136,15 @@
   spec: |
     <spec constant_var="BYTES_PER_FIELD_ELEMENT" fork="deneb" hash="096a1b57">
     BYTES_PER_FIELD_ELEMENT: Uint64 = 32
+    </spec>
+
+- name: COMPOUNDING_VALIDATOR_VERSION#izar
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/constants/PqConstants.java
+      search: COMPOUNDING_VALIDATOR_VERSION =
+  spec: |
+    <spec constant_var="COMPOUNDING_VALIDATOR_VERSION" fork="izar" hash="36ce663a">
+    COMPOUNDING_VALIDATOR_VERSION: Uint8 = 2
     </spec>
 
 - name: COMPOUNDING_WITHDRAWAL_PREFIX#electra
@@ -323,6 +359,15 @@
     ETH1_ADDRESS_WITHDRAWAL_PREFIX: Bytes1 = "0x01"
     </spec>
 
+- name: ETH1_VALIDATOR_VERSION#izar
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/constants/PqConstants.java
+      search: ETH1_VALIDATOR_VERSION =
+  spec: |
+    <spec constant_var="ETH1_VALIDATOR_VERSION" fork="izar" hash="9d1a0bf3">
+    ETH1_VALIDATOR_VERSION: Uint8 = 1
+    </spec>
+
 - name: ETH_TO_GWEI#phase0
   sources:
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/constants/EthConstants.java
@@ -382,6 +427,15 @@
   spec: |
     <spec constant_var="JUSTIFICATION_BITS_LENGTH" fork="phase0" hash="fe924a00">
     JUSTIFICATION_BITS_LENGTH: Uint64 = 4
+    </spec>
+
+- name: LEGACY_BUILDER_DEPOSIT_REQUEST_TYPE#izar
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/gloas/BuilderDepositRequest.java
+      search: REQUEST_TYPE =
+  spec: |
+    <spec constant_var="LEGACY_BUILDER_DEPOSIT_REQUEST_TYPE" fork="izar" hash="1606711f">
+    LEGACY_BUILDER_DEPOSIT_REQUEST_TYPE: Bytes1 = "0x03"
     </spec>
 
 - name: MAX_CONCURRENT_REQUESTS#phase0
@@ -500,6 +554,15 @@
   spec: |
     <spec constant_var="PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR" fork="gloas" hash="07dc3ce5">
     PAYLOAD_TIMELY_THRESHOLD_DENOMINATOR: Uint64 = 2
+    </spec>
+
+- name: PQ_VALIDATOR_VERSION#izar
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/constants/PqConstants.java
+      search: PQ_VALIDATOR_VERSION =
+  spec: |
+    <spec constant_var="PQ_VALIDATOR_VERSION" fork="izar" hash="a8b8bdbf">
+    PQ_VALIDATOR_VERSION: Uint8 = 3
     </spec>
 
 - name: PROPOSER_WEIGHT#altair
@@ -660,6 +723,15 @@
   spec: |
     <spec constant_var="UNSET_DEPOSIT_REQUESTS_START_INDEX" fork="electra" hash="8365c845">
     UNSET_DEPOSIT_REQUESTS_START_INDEX: Uint64 = 2**64 - 1
+    </spec>
+
+- name: VALIDATOR_DEPOSIT_REQUEST_TYPE#izar
+  sources:
+    - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/datastructures/execution/versions/pq/ValidatorDepositRequest.java
+      search: REQUEST_TYPE =
+  spec: |
+    <spec constant_var="VALIDATOR_DEPOSIT_REQUEST_TYPE" fork="izar" hash="adf82865">
+    VALIDATOR_DEPOSIT_REQUEST_TYPE: Bytes1 = "0x07"
     </spec>
 
 - name: VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE#heze

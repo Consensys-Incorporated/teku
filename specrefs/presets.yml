@@ -340,6 +340,15 @@
     MAX_EXTRA_DATA_BYTES: Uint64 = 32
     </spec>
 
+- name: MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD#izar
+  sources:
+    - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/presets/mainnet/izar.yaml
+      search: "MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD:"
+  spec: |
+    <spec preset_var="MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD" fork="izar" hash="671b0c59">
+    MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD: Uint64 = 64
+    </spec>
+
 - name: MAX_PAYLOAD_ATTESTATIONS#gloas
   sources:
     - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/presets/mainnet/gloas.yaml
@@ -356,6 +365,15 @@
   spec: |
     <spec preset_var="MAX_PENDING_DEPOSITS_PER_EPOCH" fork="electra" hash="7f4802cf">
     MAX_PENDING_DEPOSITS_PER_EPOCH: Uint64 = 16
+    </spec>
+
+- name: MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR#izar
+  sources:
+    - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/presets/mainnet/izar.yaml
+      search: "MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR:"
+  spec: |
+    <spec preset_var="MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR" fork="izar" hash="56e0505a">
+    MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR: Uint64 = 128
     </spec>
 
 - name: MAX_PENDING_PARTIALS_PER_WITHDRAWALS_SWEEP#electra
@@ -410,6 +428,15 @@
   spec: |
     <spec preset_var="MAX_VALIDATORS_PER_WITHDRAWALS_SWEEP" fork="capella" hash="adeefd90">
     MAX_VALIDATORS_PER_WITHDRAWALS_SWEEP: Uint64 = 16384
+    </spec>
+
+- name: MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD#izar
+  sources:
+    - file: ethereum/spec/src/main/resources/tech/pegasys/teku/spec/config/presets/mainnet/izar.yaml
+      search: "MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD:"
+  spec: |
+    <spec preset_var="MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD" fork="izar" hash="de0bec11">
+    MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD: Uint64 = 64
     </spec>
 
 - name: MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD#heze
