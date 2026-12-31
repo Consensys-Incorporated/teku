@@ -61,7 +61,7 @@ public class AggregateTopicHandlerTest extends AbstractTopicHandlerTest<Validata
   }
 
   @Test
-  public void handleMessage_invalidAggregate_wrongFork() {
+  public void handleMessage_ignoredAggregate_wrongFork() {
     final ValidatableAttestation aggregate =
         ValidatableAttestation.aggregateFromValidator(
             spec, dataStructureUtil.randomSignedAggregateAndProof(wrongForkSlot));
@@ -71,7 +71,7 @@ public class AggregateTopicHandlerTest extends AbstractTopicHandlerTest<Validata
             topicHandler.prepareMessage(
                 gossipEncoding.encode(aggregate.getSignedAggregateAndProof()), Optional.empty()));
     asyncRunner.executeQueuedActions();
-    assertThat(result).isCompletedWithValue(ValidationResult.Invalid);
+    assertThat(result).isCompletedWithValue(ValidationResult.Ignore);
     verifyNoInteractions(processor);
   }
 

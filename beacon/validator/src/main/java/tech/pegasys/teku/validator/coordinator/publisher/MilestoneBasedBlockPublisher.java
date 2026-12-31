@@ -33,6 +33,7 @@ import tech.pegasys.teku.spec.datastructures.validator.BroadcastValidationLevel;
 import tech.pegasys.teku.statetransition.blobs.BlockBlobSidecarsTrackersPool;
 import tech.pegasys.teku.statetransition.block.BlockImportChannel;
 import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
+import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarImportChannel;
 import tech.pegasys.teku.validator.api.SendSignedBlockResult;
 import tech.pegasys.teku.validator.coordinator.BlockFactory;
 import tech.pegasys.teku.validator.coordinator.DutyMetrics;
@@ -52,6 +53,7 @@ public class MilestoneBasedBlockPublisher implements BlockPublisher {
       final BlockBlobSidecarsTrackersPool blockBlobSidecarsTrackersPool,
       final BlobSidecarGossipChannel blobSidecarGossipChannel,
       final DataColumnSidecarGossipChannel dataColumnSidecarGossipChannel,
+      final DataColumnSidecarImportChannel dataColumnSidecarImportChannel,
       final DutyMetrics dutyMetrics,
       final CustodyGroupCountManager custodyGroupCountManager,
       final OptionalInt dasPublishWithholdColumnsEverySlots,
@@ -82,6 +84,7 @@ public class MilestoneBasedBlockPublisher implements BlockPublisher {
                     blockImportChannel,
                     blockGossipChannel,
                     dataColumnSidecarGossipChannel,
+                    dataColumnSidecarImportChannel,
                     dutyMetrics,
                     custodyGroupCountManager,
                     dasPublishWithholdColumnsEverySlots,
