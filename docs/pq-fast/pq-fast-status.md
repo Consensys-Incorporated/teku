@@ -1,4 +1,4 @@
-# PQ fast path status (2026-12-24)
+# PQ fast path status (2026-12-31)
 
 The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 
@@ -9,6 +9,41 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - Spec pin: consensus-specs `pq-orbit` at `eda0e51e` (orb-devnet-0's tentative pin), `lean-pq` 0.24.0-beta.1 (160-bit leanXMSS). Until 2026-12-15 it was `60cdd0746` with `lean-pq` 0.23.0-beta.3.
 - Other clients: Lodestar's `nflaig/orb-devnet-0-impl` implements `pq-orbit` at `03107a1c5`, which differs from this pin only in the orbit signature cap (256, not 128) and docs, and Teku and Lodestar finalize together. Prysm's `orb-devnet-0` has been updated since 2026-12-15. This branch at `20abf3f027` was tested on 2026-12-16 and is fully compliant ("Interop" below).
 - Telemetry: `--telemetry-events` exports pq-measurement-spec's `cl`, `cl-ptc`, `cl-attestation` and `orbit` profiles, checked live with the spec's own validators ("Telemetry" below).
+
+**orb-devnet-2 (branch `orb-devnet-2`, from 2026-12-30)**
+
+- Network ([its page](https://notes.ethereum.org/@ethpandaops/orb-devnet-2)): every fork at genesis, 200 nodes (50 each of Prysm, Lighthouse, Teku and Lodestar, all with geth), 45,216 validators, and `ATTESTER_SLASHINGS_DISABLED_EPOCH: 0`. Ten Lodestar nodes with 5% of the stake publish their blocks 2 seconds late.
+- Pins: consensus-specs `3da78e0f` (v1.7.5 with the Orbit measurements on top), ERC-8517 at `7bfb4399`, ERC-8519 at `6604c3ba`, `eth-xmss-vrf` 0.7.0. Telemetry is `fbd01887`, which orb-devnet-1's Teku already follows.
+- v1.7.4:
+  - The core is stored sorted by validator index (#6116), which changes every Izar state root.
+  - The legacy XMSS key is the first 40 bytes of the BLS key, and the legacy VRF root is zero (#6109, #6111).
+  - Heze skips a new deposit with 0x00 credentials only if it was made in Heze or later (#6107). Master needs this too.
+- v1.7.5:
+  - Deposits come from the EIP-8394 contract (#6117), as request types 0x07 (validators) and 0x08 (builders), and wait in `pending_validator_deposits`. Deposits of the old contracts (0x00, 0x03) are refunded as withdrawals to the address in their credentials (#6128), under the validator index 2^41 - 1 that no validator has. The state has no `pending_deposits`, so `GET /eth/v1/beacon/states/{state_id}/pending_deposits` answers 400 for an Izar state.
+  - Builder withdrawals, refunds included, take at most half of a payload's withdrawals. The sweep of an exited builder leaves enough for all of its pending payments.
+  - The core has 5,120 validators, and a block carries at most 576 attestation signatures, 96 of them from the orbit (#6137). Signatures of attester slashings have no limit of their own any more and don't count towards this one (#6135).
+  - The PTC has 64 members (#6136). A consolidation may exceed the target's maximum effective balance, and the sweep withdraws the excess (#6131).
+  - `ATTESTER_SLASHINGS_DISABLED_EPOCH` applies in Izar too (#6135). A network that does not set it never disables them.
+  - Validators that did not register a key become withdrawable 2,048 epochs after the upgrade (#6138).
+  - A validator has the version 3 if it has a registered XMSS key, otherwise the one of its old credentials: 0, 1 or 2 (#6141).
+  - The limits on how much stake may enter, exit or consolidate per epoch are shares of the core's stake, not of the whole attesting set's (#6134), and entries to the core have their own config value `CORE_ENTRY_CHURN_LIMIT_QUOTIENT` (#6133). The limit for new deposits has no fixed maximum any more and its own config value `ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR`, required when Izar is scheduled. An epoch applies up to 128 pending deposits (before: 16).
+  - A Gloas data column from a finalized slot is ignored on gossip (#6122). Master needs this too.
+- Orbit measurements: the core grows from 4,096 to 19,456 validators in 16 sizes and starts again. Each size is kept for 2 epochs, so a cycle takes 32. The first epoch of a size ranks the validators anew, without the entry churn, and the second copies that core. Every epoch draws its own orbit. `CORE_SIZE_MAX`, `CORE_SIZE_CYCLE_EPOCHS` and `CORE_SIZE_HOLD_EPOCHS` are network config values, required when Izar is scheduled. Teku's mainnet config and preset have the measurement values, with up to 1,600 attestation signatures in a block.
+- Keys, all of them new since orb-devnet-1:
+  - ERC-8517 seed paths end with the key's generation, 0 for a first key. Keys from a mnemonic differ from orb-devnet-1's.
+  - ERC-8519 keystores have a new checksum, which covers the public fields too, and name the key's leaves and slots, its VRF root and the chain. Teku refuses the old format. It accepts pruned keys, as the devnet has, except on public networks, which it knows by chain ID. No flag is needed.
+  - A key's caches are read from the files next to its keystore first (`.xmsscache`, `.vrfcache`), then from Teku's own, then from `--xmss-cache-url`, whose files now have ERC-8519's header. XMSS caches are of level 13 (8,192 leaves a node) with `eth-xmss-vrf` 0.7.0. Older ones, of level 10, are refused and built again.
+- Reference tests: `refTestVersion` is v1.7.4. Its Izar vectors have the older rules and fail until v1.7.5 is released and the version is raised. `IzarReleaseConfig` gives the mainnet vectors the spec's core size instead of the measurements' (`eth-reference-tests/PQ.md`). New entries of the ignore list: `gossip_beacon_block`, `gossip_blob_sidecar` and `gossip_data_column_sidecar` cases whose block is not on the finalized chain (Teku has dropped its parent and ignores instead of rejecting, which the spec allows), Izar's `head_weak_despite_orbit_equivocations` (issue 10608), and two more minimal `fast_confirmation` cases, new in v1.7.5, that need Izar's fast confirmation (O4), which Teku refuses on PQ networks.
+- Checks (2026-12-31):
+  - v1.7.5's own vectors, from its release workflow, before the release itself: Izar on both presets, 9,596 tests, where the only 2 failures are the `fast_confirmation` cases now on the ignore list; Heze on both presets and Gloas on minimal, 23,156 tests, 0 failed. Mainnet Gloas was not ready.
+  - Vectors with the measurement values, from the Orbit measurements put on top of `c837e9f46`: 172 of the spec's own Izar tests on mainnet, 0 failed. Before #6134, 1,397 tests with these values, 0 failed. Two spec tests set a core size that does not fit the size cycle and have no vectors.
+  - v1.7.4's release vectors for every fork before Izar, before #6134, which changes Izar only: the only failures are the ignored cases above.
+  - Unit tests: 46,738, only the 16 `RustKZGTest` ones fail (no native library on the Mac used). Integration tests: 6,234, 0 failed once port 5051 was free for `VoluntaryExitCommandTest`. `PeerStatusIntegrationTest` was run alone, because the `networking:eth2` suite runs out of memory on that Mac, on orb-devnet-1 too. They include Izar networks of one and two nodes, and the upgrade from Heze.
+  - Not tested: an execution client with the EIP-8394 contract, and a live network with a core above 6,000.
+- Interop (2026-12-31, `docs/pq-fast/interop/run.sh`): Teku with one other client at a time, 3,000 validators each, the devnet's config values, 4-second slots. No client has published images yet, so these are local builds of their branches (the runbook says how). In each run both clients finalized on the same roots, through a growth of the core from 4,096 to 5,120.
+  - Prysm at `a4b9c6946`, with both clients on pruned ERC-8519 keystores and caches written from the ERCs' texts (`keystores.py`). Teku read all 3,000 keys from the caches next to the keystores. The first 128 slots all have a block.
+  - Lighthouse at `d7f18bc32`, from the same kind of keystores. 22 of the first 128 slots are empty, all Lighthouse's: it produced or published those blocks too late, most of them while this Mac was also running tests. With the Mac idle, slots 150 to 190 all have a block.
+  - Lodestar at `312d8e171`, which still has orb-devnet-1's key paths and keystore format. It was tested from a mnemonic with Teku at `5c244c506a`, before the new keys, and has to be updated before the devnet. One of Teku's blocks was late because of builds on the same Mac.
 
 **orb-devnet-1 (branch `orb-devnet-1`, from 2026-12-22)**
 

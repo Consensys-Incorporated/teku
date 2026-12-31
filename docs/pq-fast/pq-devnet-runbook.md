@@ -107,7 +107,7 @@ With a real execution client, and with other clients, `genesis mock` takes three
 
 ## Keys and leaves
 
-On a PQ network the validator client derives each validator's PQ keys from its BLS secret key, as the genesis tool, Prysm and Lighthouse do, or with `--Xinterop-pq-mnemonic-file` from an ERC-8517 mnemonic (seeds at `m/5326/3600/<chain id>/0/<account>`), over the network's ranges:
+On a PQ network the validator client derives each validator's PQ keys from its BLS secret key, as the genesis tool, Prysm and Lighthouse do, or with `--Xinterop-pq-mnemonic-file` from an ERC-8517 mnemonic (seeds at `m/5326/3600/<chain id>/0/<account>/0`), over the network's ranges:
 
 - XMSS seed `sha256("leanxmss-seed" ‖ sk)`, a key over the leaves of `--xmss-leaves`, by default `0:65535`;
 - VRF seed `sha256("vrf-seed" ‖ sk)`, a tree over the slots of `--vrf-slots`, by default `0:1048575`.
@@ -116,23 +116,26 @@ Both take `first:last`, both included, or `full`, as eth2-val-tools `pq-keys`, P
 
 ### ERC-8519 keystores
 
-For a genesis built by eth-beacon-genesis (ethereum-package, egg), give `--validator-keys` the ERC-8519 keystores of eth2-val-tools `pq-keys`, without interop mode: `--validator-keys=<dir>/teku-keys:<dir>/teku-secrets`, which hold `0x<XMSS key>.json` and `0x<XMSS key>.txt`. Give Teku the ranges they were generated over: orb-devnet-0's keys are now over `--xmss-leaves=0:1048575 --vrf-slots=0:1048575`. Teku recognises a keystore of version 5 and scheme `leanxmss` in the same directories as EIP-2335 keystores:
+For a genesis built by eth-beacon-genesis (ethereum-package, egg), give `--validator-keys` the network's ERC-8519 keystores, without interop mode: `--validator-keys=<dir>/teku-keys:<dir>/teku-secrets`, which hold `0x<XMSS key>.json` and `0x<XMSS key>.txt`. Each names the leaves and slots of its own key, so `--xmss-leaves` and `--vrf-slots` don't apply to them. Teku recognises a keystore of version 5 and scheme `leanxmss` in the same directories as EIP-2335 keystores:
 
 - it decrypts the ERC-8517 account seed and expands it into the XMSS and VRF seeds, as Prysm and Lodestar do;
-- it builds the key over the leaves of `--xmss-leaves` and refuses to start if that key is not the keystore's `pubkey`, naming the leaves it used;
+- it refuses to start if the seed doesn't give the keystore's `pubkey` and `vrf_root`, or if the keystore is of another chain or a builder's;
+- it refuses a pruned key (fewer than 2^32 leaves or slots) on mainnet, Gnosis, LUKSO, Sepolia, Hoodi, Holesky and Chiado, by chain ID. Other networks, such as devnets, may have them;
 - the validator has no BLS key, and duties never need one on PQ. Teku keeps the validator under a placeholder BLS key derived from its XMSS key, which the log line `Loading PQ validator 0x<XMSS key> from the ERC-8519 keystore` names. The key manager API, slashing protection export and `pq-keys/<BLS key>.xmss-cache` use the placeholder;
 - the node refuses to start with such a keystore unless the network has the PQ fork.
 
-The keystore's checksum is `sha256(dk[32:64] ‖ cipher message)`, as eth2-val-tools and Lodestar compute it.
+This is ERC-8519 at `6604c3ba`. Its checksum also covers the keystore's public fields, so keystores written before it are refused and have to be generated again.
 
-Building 2^20-leaf keys on a first start takes hours for a node of 1,000 validators: after the #12004 fix was deployed, orb-devnet-0's Teku nodes took 1 to 3 hours, with no duties until the last key had loaded. (That was with `lean-pq`; `eth-xmss-vrf` 0.3.0 needs about 1.7 times the CPU.) Give Teku the network's published key caches instead, with the hidden `--xmss-cache-url=<URL or path>` (also `--Xvalidators-pq-xmss-cache-url`), as ethereum-package's `xmss_cache_url` names them and Lighthouse and Lodestar load them:
+Put each key's caches next to its keystore, as `0x<XMSS key>.xmsscache` and `0x<XMSS key>.vrfcache`, and Teku builds nothing. They are checked against the keystore's `pubkey` and `vrf_root`. One that is damaged or of another key is ignored with a warning.
 
-- the file holds one leanXMSS cache per account of the keys' mnemonic, in account order, each the size of a cache over `--xmss-leaves` (20,488 bytes for 2^20 leaves: 8 bytes, then 20 per bottom tree of 1,024 leaves);
-- a keystore's `path` (`m/5326/3600/<chain id>/0/<account>`) names its account, and Teku reads that record by an HTTP range request for its block of 64 accounts, which keys loading in parallel share (about 1.4 s a block from `pq-keys.ethpandaops.io`), or from a local file;
-- a record only loads for the keystore's seed and `pubkey` over `--xmss-leaves`, so the file needn't be trusted. When a record can't be read or isn't the key's, Teku builds the key instead and warns once (the rest at debug);
+Building 2^20-leaf keys on a first start takes hours for a node of 1,000 validators: after the #12004 fix was deployed, orb-devnet-0's Teku nodes took 1 to 3 hours, with no duties until the last key had loaded. (That was with `lean-pq`; `eth-xmss-vrf` needs about 1.7 times the CPU.) Without cache files next to the keystores, give Teku the network's published key caches, with the hidden `--xmss-cache-url=<URL or path>` (also `--Xvalidators-pq-xmss-cache-url`), as ethereum-package's `xmss_cache_url` names them and Lighthouse and Lodestar load them:
+
+- the file holds one leanXMSS cache per account of the keys' mnemonic, in account order, each an ERC-8519 cache file of the key's size (2,570 bytes for 2^20 leaves: 10 bytes, then 20 per 8,192 leaves);
+- a keystore's `path` (`m/5326/3600/<chain id>/0/<account>/0`) names its account, and Teku reads that record by an HTTP range request for its block of 64 accounts, which keys loading in parallel share (about 1.4 s a block from `pq-keys.ethpandaops.io`), or from a local file;
+- a record only loads for the keystore's seed, `pubkey` and leaves, so the file needn't be trusted. When a record can't be read or isn't the key's, Teku builds the key instead and warns once (the rest at debug);
 - a key loaded from the file is saved to `pq-keys/<BLS key>.xmss-cache` as a built one is, so later starts don't fetch it again. Keys without an ERC-8519 keystore account are always built.
 
-The log line `leanXMSS keys loaded so far: … from the local cache, … from the published caches, … built from their seeds` shows whether the caches were used. It is logged once all keys have loaded, and when duties start before that.
+The log line `leanXMSS keys loaded so far: … from the caches next to their keystores, … from the local cache, … from the published caches, … built from their seeds` shows whether the caches were used. It is logged once all keys have loaded, and when duties start before that.
 
 On a PQ network, duties wait up to a minute for all keys, then start with the validators loaded so far. The others start within an epoch of loading. The key manager API and a configuration reload (SIGHUP) wait for every key. So do duties when doppelganger detection is on. A key that fails to load still stops Teku, even after duties have started.
 
@@ -144,7 +147,7 @@ Each XMSS signature uses a new leaf, starting one past the first leaf of the key
 
 - `slashprotection/<XMSS key>.xmss-leaf-counter`: the next leaf, `next_leaf_index: N`. It is written and synced before each signature.
 - `slashprotection/xmss-leaf-counters.lock`: locked while a node uses the counters. A second node with the same directory refuses to start.
-- `pq-keys/<BLS key>.xmss-cache`: the XMSS key's cache, rebuilt when missing or over other leaves than `--xmss-leaves`. A key over other leaves is another key, with its own leaf counter.
+- `pq-keys/<BLS key>.xmss-cache`: the XMSS key's cache, rebuilt when missing, over other leaves or written by `eth-xmss-vrf` before 0.7.0. A key over other leaves is another key, with its own leaf counter.
 - `pq-keys/<BLS key>.vrf-cache`: the VRF tree's cache (its slots, root and tree), derived again when missing, damaged, of another seed or over other slots than `--vrf-slots`. Deriving a tree over 2^20 slots takes about a quarter of a second, about a minute at every start for 1,000 validators without it.
 
 With 64 validators on minimal, a validator used about 1.6 leaves an epoch (an attestation, and a share of the PTC messages, proposals, envelopes and preferences), so a key of 2^16 leaves lasts about 40,000 epochs: 22 days on minimal. One of 2^20 leaves lasts 16 times as long.
@@ -204,7 +207,7 @@ teku ... --telemetry-events=cl,orbit,cl-attestation
 - `cl`: each gossip object's receipt, stages, processing and publication. `cl-attestation` and `cl-ptc`: the single attestations and PTC messages of the slots `--telemetry-attestation-slots` and `--telemetry-ptc-slots` pick.
 - `orbit`, from the first PQ slot:
   - `duty_scheduled` and `duty_completed`: the proposer duties of the validator client in the node's process, each closed with the block's CL publication result (`published`, or `failed` with its stage). A duty not performed within two slots closes as `unknown`.
-  - `proposal_attempt`: each block the node builds, with its packing: the single attestations that pass the block's checks (`eligible`) and those packed (`selected`), by core and orbit, within what `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` leaves after the attester slashings.
+  - `proposal_attempt`: each block the node builds, with its packing: the single attestations that pass the block's checks (`eligible`) and those packed (`selected`), by core and orbit, within `MAX_ATTESTATION_SIGNATURES_PER_BLOCK`.
   - `block_verification`: the attestation signature phase of each PQ block the node imports: how many signatures it checked and how long it took. Teku keeps no XMSS signature cache, so `cache_hits` is 0.
   - Not reported: `missed_deadline`, as Teku has no proposal deadline.
 
@@ -240,7 +243,7 @@ A run on a laptop: genesis came 2 minutes after the first node started; the seco
 
 ## Other clients
 
-[interop/run.sh](interop/run.sh) runs Teku against Prysm, Lodestar, Silver or Nimbus, all in Docker, mainnet preset, 64 validators. It writes its files under `build/pq-interop`:
+[interop/run.sh](interop/run.sh) runs Teku against Prysm, Lighthouse, Lodestar, Silver or Nimbus, all in Docker, mainnet preset, 64 validators unless `VALIDATORS` says otherwise. The script's header lists its options. It writes its files under `build/pq-interop`:
 
 ```bash
 ./gradlew installDist localDocker
@@ -250,6 +253,12 @@ docs/pq-fast/interop/run.sh down
 ```
 
 With 12-second slots the first finality (epoch 2) comes about 26 minutes after genesis. `SLOT_MS=4000 GENESIS_DELAY=120` shortens that to about 9: `SLOT_DURATION_MS` is a config value that both clients read. The minimal preset is not an option with Lodestar, whose minimal `MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK` is 32, not the spec's 16, so its block roots would differ from Teku's.
+
+For orb-devnet-2 no client has published images yet, so build them from the clients' branches, as `local/prysm-beacon-chain`, `local/prysm-validator`, `local/lighthouse` and `local/lodestar`, all `:orb-devnet-2`:
+
+- Prysm: `orb-devnet-2` of `OffchainLabs/prysm`. It takes a mnemonic or keystores, pruned ones with `--pq-allow-pruned-keys`.
+- Lighthouse: `orb-devnet-2` of `sigp/lighthouse`. It takes keystores only, pruned ones with `--allow-devnet-pruning`, and each new key's signing history in an EIP-8559 file (`lighthouse account validator slashing-protection import`): `--init-slashing-protection` doesn't cover XMSS keys. It never dials the peers of `--libp2p-addresses`, so give Teku's address as `--boot-nodes`.
+- Lodestar: `nflaig/orb-devnet-2` of `ChainSafe/lodestar`. At `312d8e171` it still has orb-devnet-1's key derivation and keystores, so its keys match a Teku only up to `5c244c506a`.
 
 What it sets up:
 
