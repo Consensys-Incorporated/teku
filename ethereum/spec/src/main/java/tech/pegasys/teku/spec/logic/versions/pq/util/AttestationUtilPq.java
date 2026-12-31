@@ -20,7 +20,6 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -40,10 +39,7 @@ import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationSchema;
-import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
-import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationLight;
-import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationSchema;
 import tech.pegasys.teku.spec.datastructures.operations.SingleAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPq;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
@@ -364,35 +360,22 @@ public class AttestationUtilPq extends AttestationUtilGloas {
 
   /**
    * compute_block_attestations: the attestations that {@code singleAttestations} make up, in order
-   * of the first single attestation with each data, within the signatures that {@code
-   * attesterSlashings}, the block's attester slashings, leave.
+   * of the first single attestation with each data, within the signatures a block holds.
    */
   public List<Attestation> computeBlockAttestations(
-      final BeaconState state,
-      final List<SingleAttestation> singleAttestations,
-      final Iterable<AttesterSlashing> attesterSlashings) {
-    return computeBlockAttestationsCounted(state, singleAttestations, attesterSlashings)
-        .attestations();
+      final BeaconState state, final List<SingleAttestation> singleAttestations) {
+    return computeBlockAttestationsCounted(state, singleAttestations).attestations();
   }
 
   /** As {@link #computeBlockAttestations}, with the budget it packed within and its counts. */
   public BlockAttestations computeBlockAttestationsCounted(
-      final BeaconState state,
-      final List<SingleAttestation> singleAttestations,
-      final Iterable<AttesterSlashing> attesterSlashings) {
-    final long slashingSignatureCount =
-        BeaconStateAccessorsPq.getAttesterSlashingSignatureCount(attesterSlashings);
-    checkArgument(
-        slashingSignatureCount <= specConfigPq.getMaxAttestationSignaturesPerBlock(),
-        "Attester slashings carry %s signatures, more than a block holds",
-        slashingSignatureCount);
-    final long signatureBudget =
-        specConfigPq.getMaxAttestationSignaturesPerBlock() - slashingSignatureCount;
+      final BeaconState state, final List<SingleAttestation> singleAttestations) {
+    final long signatureBudget = specConfigPq.getMaxAttestationSignaturesPerBlock();
     final SingleAttestationGrouping grouping =
         groupSingleAttestationsCounted(state, singleAttestations, signatureBudget);
     final List<Attestation> attestations =
         grouping.groups().stream().map(group -> computeAttestationFromGroup(state, group)).toList();
-    return new BlockAttestations(attestations, grouping, slashingSignatureCount, signatureBudget);
+    return new BlockAttestations(attestations, grouping, signatureBudget);
   }
 
   /**
@@ -409,61 +392,11 @@ public class AttestationUtilPq extends AttestationUtilGloas {
       long selectedOrbit) {}
 
   /**
-   * compute_block_attestations' attestations, the grouping they came from, the signatures the
-   * block's attester slashings carry and the signature budget they left.
+   * compute_block_attestations' attestations, the grouping they came from and the signature budget
+   * it had.
    */
   public record BlockAttestations(
-      List<Attestation> attestations,
-      SingleAttestationGrouping grouping,
-      long attesterSlashingSignatures,
-      long signatureBudget) {}
-
-  /**
-   * The attester slashings that {@code indices}, indices that both attestations of {@code
-   * attesterSlashing} share, make up, in index order, with at most {@code maxIndices} indices each
-   * (validator.md, Attester slashings). Each attesting index carries its own signature, so any
-   * subset of the shared indices is itself a valid attester slashing.
-   */
-  public List<AttesterSlashing> splitAttesterSlashing(
-      final AttesterSlashing attesterSlashing,
-      final Collection<UInt64> indices,
-      final int maxIndices) {
-    checkArgument(maxIndices > 0, "An attester slashing needs room for one index");
-    final Set<UInt64> sharedIndices = attesterSlashing.getIntersectingValidatorIndices();
-    checkArgument(
-        sharedIndices.containsAll(indices),
-        "Indices %s are not all shared by both attestations",
-        indices);
-    final List<UInt64> sortedIndices = indices.stream().distinct().sorted().toList();
-    final List<AttesterSlashing> slashings = new ArrayList<>();
-    for (int start = 0; start < sortedIndices.size(); start += maxIndices) {
-      final List<UInt64> part =
-          sortedIndices.subList(start, Math.min(start + maxIndices, sortedIndices.size()));
-      slashings.add(
-          schemaDefinitionsPq
-              .getAttesterSlashingSchema()
-              .create(
-                  keepIndices(attesterSlashing.getAttestation1(), part),
-                  keepIndices(attesterSlashing.getAttestation2(), part)));
-    }
-    return slashings;
-  }
-
-  /** The indexed attestation of {@code indices}, each with its own signature. */
-  private IndexedAttestation keepIndices(
-      final IndexedAttestation indexedAttestation, final List<UInt64> indices) {
-    final List<UInt64> attestingIndices = indexedAttestation.getAttestingIndices().asListUnboxed();
-    final List<XmssSignature> signatures = indexedAttestation.getXmssSignatures();
-    final Map<UInt64, XmssSignature> signatureByIndex = new HashMap<>();
-    for (int i = 0; i < attestingIndices.size(); i++) {
-      signatureByIndex.put(attestingIndices.get(i), signatures.get(i));
-    }
-    final IndexedAttestationSchema schema = indexedAttestation.getSchema();
-    return schema.create(
-        schema.getAttestingIndicesSchema().of(indices),
-        indexedAttestation.getData(),
-        indices.stream().map(signatureByIndex::get).toList());
-  }
+      List<Attestation> attestations, SingleAttestationGrouping grouping, long signatureBudget) {}
 
   @Override
   public AttestationProcessingResult isValidIndexedAttestation(

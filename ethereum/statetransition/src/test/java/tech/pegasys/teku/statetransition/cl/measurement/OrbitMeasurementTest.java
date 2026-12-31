@@ -125,7 +125,7 @@ class OrbitMeasurementTest {
 
   private static OrbitMeasurement.Context context(final Bytes4 forkDigest) {
     return new OrbitMeasurement.Context(
-        chainContext(), forkDigest, new OrbitMeasurement.SignatureLimits(1024, 128, 128, 2264));
+        chainContext(), forkDigest, new OrbitMeasurement.SignatureLimits(1024, 128, 0, 2264));
   }
 
   @Test
@@ -175,7 +175,7 @@ class OrbitMeasurementTest {
             Map.of(
                 "total", 1024L,
                 "orbit", 128L,
-                "attester_slashing", 128L,
+                "attester_slashing", 0L,
                 "xmss_signature_bytes", 2264L));
   }
 
@@ -363,7 +363,7 @@ class OrbitMeasurementTest {
     advance(MILLI);
     packing.completed(
         new BlockAttestations(
-            List.of(), new SingleAttestationGrouping(List.of(), 10, 3, false, 8, 2), 4, 1020));
+            List.of(), new SingleAttestationGrouping(List.of(), 10, 3, false, 8, 2), 1024));
     advance(MILLI);
 
     attempt.built(block);
@@ -378,7 +378,7 @@ class OrbitMeasurementTest {
         .containsEntry("candidate_root", block.getRoot().toHexString())
         .containsEntry("parent_root", block.getParentRoot().toHexString());
     final Map<String, Object> packed = map(data.get("packing"));
-    assertThat(packed).containsEntry("outcome", "completed").containsEntry("ordinary_limit", 1020L);
+    assertThat(packed).containsEntry("outcome", "completed").containsEntry("ordinary_limit", 1024L);
     assertThat(mono(packed.get("started"))).isEqualTo(SECOND + MILLI);
     assertThat(mono(packed.get("selection_cut"))).isEqualTo(SECOND + 2 * MILLI);
     assertThat(mono(packed.get("finished"))).isEqualTo(SECOND + 3 * MILLI);
@@ -387,7 +387,7 @@ class OrbitMeasurementTest {
     assertThat(map(packed.get("selected"))).isEqualTo(Map.of("core", 8L, "orbit", 2L));
     assertThat(map(packed.get("attester_slashing")))
         .containsEntry("reserved", Map.of("missing", "not_applicable"))
-        .containsEntry("selected", 4L);
+        .containsEntry("selected", Map.of("missing", "not_applicable"));
   }
 
   @Test

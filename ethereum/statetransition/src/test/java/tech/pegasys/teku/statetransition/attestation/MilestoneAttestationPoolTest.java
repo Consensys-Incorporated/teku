@@ -21,13 +21,11 @@ import static org.mockito.Mockito.when;
 
 import org.hyperledger.besu.metrics.noop.NoOpMetricsSystem;
 import org.junit.jupiter.api.Test;
-import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
-import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.networks.Eth2Network;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
@@ -67,17 +65,15 @@ class MilestoneAttestationPoolTest {
   }
 
   @Test
-  @SuppressWarnings("unchecked")
   void takesTheAttestationsOfABlockFromThePoolOfItsSlot() {
     final BeaconState state = mock(BeaconState.class);
     when(state.getSlot()).thenReturn(izarSlot);
     final AttestationForkChecker forkChecker = mock(AttestationForkChecker.class);
-    final SszList<AttesterSlashing> slashings = mock(SszList.class);
 
-    pool.getAttestationsForBlock(state, forkChecker, slashings);
+    pool.getAttestationsForBlock(state, forkChecker);
 
-    verify(izarPool).getAttestationsForBlock(state, forkChecker, slashings);
-    verify(hezePool, never()).getAttestationsForBlock(state, forkChecker, slashings);
+    verify(izarPool).getAttestationsForBlock(state, forkChecker);
+    verify(hezePool, never()).getAttestationsForBlock(state, forkChecker);
   }
 
   @Test

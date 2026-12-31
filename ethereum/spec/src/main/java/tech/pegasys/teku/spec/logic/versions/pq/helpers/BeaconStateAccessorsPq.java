@@ -39,7 +39,6 @@ import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.constants.Domain;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodyPq;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
-import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
@@ -277,31 +276,12 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
     for (final Attestation attestation : body.getAttestations()) {
       count += attestation.getAggregationBits().getBitCount();
     }
-    return count + getAttesterSlashingSignatureCount(body);
-  }
-
-  /** get_attester_slashing_signature_count */
-  public static long getAttesterSlashingSignatureCount(final BeaconBlockBodyPq body) {
-    return getAttesterSlashingSignatureCount(body.getAttesterSlashings());
-  }
-
-  /** The signatures that {@code attesterSlashings} carry, in both indexed attestations of each. */
-  public static long getAttesterSlashingSignatureCount(
-      final Iterable<AttesterSlashing> attesterSlashings) {
-    long count = 0;
-    for (final AttesterSlashing slashing : attesterSlashings) {
-      count +=
-          slashing.getAttestation1().getAttestingIndices().size()
-              + slashing.getAttestation2().getAttestingIndices().size();
-    }
     return count;
   }
 
   /** has_valid_signature_counts */
   public boolean hasValidSignatureCounts(final BeaconBlockBodyPq body) {
-    return getAttestationSignatureCount(body) <= configPq.getMaxAttestationSignaturesPerBlock()
-        && getAttesterSlashingSignatureCount(body)
-            <= configPq.getMaxAttesterSlashingSignaturesPerBlock();
+    return getAttestationSignatureCount(body) <= configPq.getMaxAttestationSignaturesPerBlock();
   }
 
   /** get_base_reward_per_increment: computed from all active stake, cached per epoch. */

@@ -21,9 +21,9 @@ import tech.pegasys.teku.spec.config.SpecConfigFulu;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 
 /**
- * Disables attester slashings from ATTESTER_SLASHINGS_DISABLED_EPOCH until Izar (EIP-8560): a block
- * that contains an attester slashing is invalid, and attester slashings outside blocks are ignored.
- * A network that does not set the epoch never disables them.
+ * Disables attester slashings from ATTESTER_SLASHINGS_DISABLED_EPOCH (EIP-8560): a block that
+ * contains an attester slashing is invalid, and attester slashings outside blocks are ignored. A
+ * network that does not set the epoch never disables them.
  */
 public enum AttesterSlashingRejection {
   ENABLED,
@@ -54,13 +54,12 @@ public enum AttesterSlashingRejection {
         && appliesAt(spec, block.getSlot());
   }
 
-  // The rule ends at Izar, where EIP-8530 replaces the BLS signatures of validators. The switch
-  // is exhaustive so that adding a milestone fails to compile until it is classified here.
+  // The switch is exhaustive so that adding a milestone fails to compile until it is classified
+  // here.
   private static boolean supportsDisabling(final SpecMilestone milestone) {
     return switch (milestone) {
       case PHASE0, ALTAIR, BELLATRIX, CAPELLA, DENEB, ELECTRA -> false;
-      case FULU, GLOAS, HEZE -> true;
-      case IZAR -> false;
+      case FULU, GLOAS, HEZE, IZAR -> true;
     };
   }
 }

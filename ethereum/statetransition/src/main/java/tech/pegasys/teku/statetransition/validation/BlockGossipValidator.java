@@ -128,8 +128,7 @@ public class BlockGossipValidator {
 
     /*
      * [REJECT] The block contains no attester slashing, from ATTESTER_SLASHINGS_DISABLED_EPOCH
-     * until Izar (EIP-8560). Checked before the time and parent checks: such a block can never
-     * become valid.
+     * (EIP-8560). Checked before the time and parent checks: such a block can never become valid.
      */
     if (attesterSlashingRejection.rejectsBlock(spec, block)) {
       return completedFuture(reject(AttesterSlashingRejection.BLOCK_REJECTED));
@@ -151,7 +150,7 @@ public class BlockGossipValidator {
     }
 
     /*
-     * [New in PQ] [REJECT] The block's signature counts are within the limits
+     * [New in PQ] [REJECT] The block's attestation signature count is within the limit
      * -- i.e. has_valid_signature_counts(block.body). No SSZ type bounds them.
      */
     if (!gossipValidationHelper.hasValidSignatureCounts(block.getMessage())) {
@@ -159,8 +158,7 @@ public class BlockGossipValidator {
     }
 
     /*
-     * [New in Izar] [REJECT] Each attestation has one signature for each set aggregation bit, and
-     * each indexed attestation of an attester slashing one for each attesting index
+     * [New in Izar] [REJECT] Each attestation has one signature for each set aggregation bit
      */
     if (!gossipValidationHelper.hasOneSignaturePerAttester(block.getMessage())) {
       return completedFuture(reject("Block has the wrong number of attestation signatures"));

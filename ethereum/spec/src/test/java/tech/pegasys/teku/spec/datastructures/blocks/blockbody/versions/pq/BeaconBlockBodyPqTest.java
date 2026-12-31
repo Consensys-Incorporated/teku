@@ -111,7 +111,7 @@ class BeaconBlockBodyPqTest {
     assertThat(schema.getAttestationsSchema().getMaxLength())
         .isEqualTo(config.getMaxAttestationsIzar());
     assertThat(schema.getAttesterSlashingsSchema().getMaxLength())
-        .isEqualTo(config.getMaxAttesterSlashingsIzar());
+        .isEqualTo(config.getMaxAttesterSlashingsElectra());
     assertThat(schema.getProposerSlashingsSchema().getMaxLength())
         .isEqualTo(config.getMaxProposerSlashings());
     assertThat(schema.getSignedExecutionPayloadBidSchema().isXmssSigned()).isTrue();

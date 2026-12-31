@@ -27,7 +27,6 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
-import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.storage.client.RecentChainData;
 
@@ -79,15 +78,6 @@ public class MilestoneAttestationPool extends AggregatingAttestationPool {
       final BeaconState stateAtBlockSlot, final AttestationForkChecker forkChecker) {
     return poolAt(stateAtBlockSlot.getSlot())
         .getAttestationsForBlock(stateAtBlockSlot, forkChecker);
-  }
-
-  @Override
-  public SszList<Attestation> getAttestationsForBlock(
-      final BeaconState stateAtBlockSlot,
-      final AttestationForkChecker forkChecker,
-      final SszList<AttesterSlashing> attesterSlashings) {
-    return poolAt(stateAtBlockSlot.getSlot())
-        .getAttestationsForBlock(stateAtBlockSlot, forkChecker, attesterSlashings);
   }
 
   /** Izar attestations are not aggregated. */

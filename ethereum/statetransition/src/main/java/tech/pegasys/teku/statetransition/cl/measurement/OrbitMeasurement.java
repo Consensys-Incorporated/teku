@@ -96,9 +96,9 @@ public final class OrbitMeasurement {
           + " attestations passed is_valid_single_attestation_for_block, after the pool's"
           + " participation and state filters, before the orbit, attestation and signature caps,"
           + " with scope examined when the signature budget stopped the scan early. ordinary_limit"
-          + " is MAX_ATTESTATION_SIGNATURES_PER_BLOCK less the signatures of the block's attester"
-          + " slashings, which take no reservation. The packing is joined to the only open"
-          + " construction attempt for its slot; an ambiguous join leaves it unrecorded.";
+          + " is MAX_ATTESTATION_SIGNATURES_PER_BLOCK, which attester slashings do not count towards."
+          + " The packing is joined to the only open construction attempt for its slot; an"
+          + " ambiguous join leaves it unrecorded.";
 
   static final String VERIFICATION_HOOK =
       "The attestation signature phase of BlockProcessorPq, as fork choice imports a block,"
@@ -118,7 +118,10 @@ public final class OrbitMeasurement {
 
   private OrbitMeasurement() {}
 
-  /** The effective signature caps of the fork, as the context reports them. */
+  /**
+   * The effective signature caps of the fork, as the context reports them. Izar has no cap for
+   * attester slashings, whose field the record requires.
+   */
   public record SignatureLimits(
       long total, long orbit, long attesterSlashing, long xmssSignatureBytes) {}
 
@@ -550,7 +553,7 @@ public final class OrbitMeasurement {
         selected.put("core", attestations.grouping().selectedCore());
         selected.put("orbit", attestations.grouping().selectedOrbit());
         slashings.put("reserved", missing("not_applicable"));
-        slashings.put("selected", attestations.attesterSlashingSignatures());
+        slashings.put("selected", missing("not_applicable"));
         data.put("eligible", eligible);
         data.put("selected", selected);
         data.put("attester_slashing", slashings);

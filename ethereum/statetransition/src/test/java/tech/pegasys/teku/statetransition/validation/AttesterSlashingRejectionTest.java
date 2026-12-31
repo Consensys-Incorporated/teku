@@ -39,7 +39,7 @@ class AttesterSlashingRejectionTest {
   @ParameterizedTest
   @EnumSource(
       value = SpecMilestone.class,
-      names = {"FULU", "GLOAS", "HEZE"})
+      names = {"FULU", "GLOAS", "HEZE", "IZAR"})
   void appliesFromConfiguredEpochOnlyWhenEnabled(final SpecMilestone milestone) {
     final Spec spec = specDisablingSlashingsFrom(milestone, UInt64.ONE);
     final UInt64 firstDisabledSlot = spec.computeStartSlotAtEpoch(UInt64.ONE);
@@ -71,10 +71,9 @@ class AttesterSlashingRejectionTest {
   @ParameterizedTest
   @EnumSource(
       value = SpecMilestone.class,
-      names = {"FULU", "GLOAS", "HEZE"},
+      names = {"FULU", "GLOAS", "HEZE", "IZAR"},
       mode = Mode.EXCLUDE)
-  void neverAppliesOutsideFuluToHeze(final SpecMilestone milestone) {
-    // Izar enables attester slashings again
+  void neverAppliesBeforeFulu(final SpecMilestone milestone) {
     final Spec spec =
         TestSpecFactory.create(
             milestone,

@@ -227,7 +227,7 @@ class BlockProductionDutyPqTest {
             new ClMeasurement.Context(
                 Bytes32.ZERO, UInt64.valueOf(genesisSeconds), slotDuration, "test"),
             Bytes4.fromHexString("0x01020304"),
-            new OrbitMeasurement.SignatureLimits(1024, 128, 128, 2264)),
+            new OrbitMeasurement.SignatureLimits(1024, 128, 0, 2264)),
         spec,
         events,
         ClMeasurementMetrics.NOOP);

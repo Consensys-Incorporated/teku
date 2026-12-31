@@ -171,7 +171,7 @@ public class ClMeasurementController implements SlotEventsChannel {
             new OrbitMeasurement.SignatureLimits(
                 config.get().getMaxAttestationSignaturesPerBlock(),
                 config.get().getMaxOrbitAttestationSignaturesPerBlock(),
-                config.get().getMaxAttesterSlashingSignaturesPerBlock(),
+                0,
                 PqConstants.XMSS_SIGNATURE_SIZE)));
   }
 

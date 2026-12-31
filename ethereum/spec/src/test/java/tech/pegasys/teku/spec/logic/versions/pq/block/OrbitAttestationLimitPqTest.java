@@ -84,7 +84,7 @@ class OrbitAttestationLimitPqTest {
     final List<SingleAttestation> committee = committeeSingles(spec, state);
 
     final List<Attestation> attestations =
-        attestationUtil(spec).computeBlockAttestations(state, committee, List.of());
+        attestationUtil(spec).computeBlockAttestations(state, committee);
 
     assertThat(attestations).hasSize(1);
     final List<Boolean> bits =
@@ -120,7 +120,7 @@ class OrbitAttestationLimitPqTest {
     final BeaconState state = stateWithOrbit(unlimited);
     final List<Attestation> attestations =
         attestationUtil(unlimited)
-            .computeBlockAttestations(state, committeeSingles(unlimited, state), List.of());
+            .computeBlockAttestations(state, committeeSingles(unlimited, state));
     final BeaconBlockBodyPq body = body(unlimited, attestations);
     assertThat(blockProcessor(unlimited).getOrbitAttestationSignatureCount(state, body))
         .isEqualTo(ORBIT_MEMBERS);
@@ -144,7 +144,7 @@ class OrbitAttestationLimitPqTest {
     final List<SingleAttestation> committee = committeeSingles(spec, state);
 
     final BlockAttestations packed =
-        attestationUtil(spec).computeBlockAttestationsCounted(state, committee, List.of());
+        attestationUtil(spec).computeBlockAttestationsCounted(state, committee);
 
     final SingleAttestationGrouping grouping = packed.grouping();
     assertThat(grouping.eligibleOrbit()).isEqualTo(ORBIT_MEMBERS);
@@ -152,7 +152,6 @@ class OrbitAttestationLimitPqTest {
     assertThat(grouping.selectedOrbit()).isEqualTo(2);
     assertThat(grouping.selectedCore()).isEqualTo(committee.size() - ORBIT_MEMBERS);
     assertThat(grouping.examinedAll()).isTrue();
-    assertThat(packed.attesterSlashingSignatures()).isZero();
     assertThat(packed.signatureBudget())
         .isEqualTo(
             spec.getGenesisSpecConfig()
@@ -160,7 +159,7 @@ class OrbitAttestationLimitPqTest {
                 .orElseThrow()
                 .getMaxAttestationSignaturesPerBlock());
     assertThat(packed.attestations())
-        .isEqualTo(attestationUtil(spec).computeBlockAttestations(state, committee, List.of()));
+        .isEqualTo(attestationUtil(spec).computeBlockAttestations(state, committee));
   }
 
   /** Single attestations after the signature budget is spent are not examined. */
@@ -176,7 +175,7 @@ class OrbitAttestationLimitPqTest {
 
     final SingleAttestationGrouping grouping =
         attestationUtil(spec)
-            .computeBlockAttestationsCounted(state, committeeSingles(spec, state), List.of())
+            .computeBlockAttestationsCounted(state, committeeSingles(spec, state))
             .grouping();
 
     // the first two of the committee are of the orbit
@@ -193,8 +192,7 @@ class OrbitAttestationLimitPqTest {
     final Spec spec = spec(16);
     final BeaconState state = stateWithOrbit(spec);
     final List<Attestation> attestations =
-        attestationUtil(spec)
-            .computeBlockAttestations(state, committeeSingles(spec, state), List.of());
+        attestationUtil(spec).computeBlockAttestations(state, committeeSingles(spec, state));
     final RecordingObserver observer = new RecordingObserver();
 
     final BlockValidationResult result =
@@ -222,7 +220,7 @@ class OrbitAttestationLimitPqTest {
     final BeaconState state = stateWithOrbit(spec);
     final List<SingleAttestation> committee = committeeSingles(spec, state);
     final List<Attestation> attestations =
-        attestationUtil(spec).computeBlockAttestations(state, committee, List.of());
+        attestationUtil(spec).computeBlockAttestations(state, committee);
     // after packing, which checks each single attestation's signature
     invalid.set(committee.get(2).getXmssSignature());
     final List<XmssSignature> signatures = attestations.get(0).getXmssSignatures();

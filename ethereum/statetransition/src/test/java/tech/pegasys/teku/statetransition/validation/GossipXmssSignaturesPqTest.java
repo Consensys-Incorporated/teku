@@ -48,9 +48,6 @@ import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationSchema;
-import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
-import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestation;
-import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
@@ -165,18 +162,6 @@ class GossipXmssSignaturesPqTest {
     assertThat(gossipValidationHelper.hasOneSignaturePerAttester(block(attestation(3, 2))))
         .isFalse();
     assertThat(gossipValidationHelper.hasOneSignaturePerAttester(block(attestation(3, 4))))
-        .isFalse();
-    assertThat(
-            gossipValidationHelper.hasOneSignaturePerAttester(
-                block(List.of(), List.of(attesterSlashing(2, 2)))))
-        .isTrue();
-    assertThat(
-            gossipValidationHelper.hasOneSignaturePerAttester(
-                block(List.of(), List.of(attesterSlashing(1, 2)))))
-        .isFalse();
-    assertThat(
-            gossipValidationHelper.hasOneSignaturePerAttester(
-                block(List.of(), List.of(attesterSlashing(2, 3)))))
         .isFalse();
     assertThat(
             gossipValidationHelper.hasOneSignaturePerAttester(
@@ -305,19 +290,12 @@ class GossipXmssSignaturesPqTest {
   }
 
   private BeaconBlock block(final Attestation attestation) {
-    return block(List.of(attestation), List.of());
-  }
-
-  private BeaconBlock block(
-      final List<Attestation> attestations, final List<AttesterSlashing> attesterSlashings) {
     final BeaconBlockBodySchemaPq bodySchema =
         (BeaconBlockBodySchemaPq) schemaDefinitions.getBeaconBlockBodySchema();
     final BeaconBlockBodyPq body = mock(BeaconBlockBodyPq.class);
     when(body.toVersionPq()).thenReturn(Optional.of(body));
     when(body.getAttestations())
-        .thenReturn(bodySchema.getAttestationsSchema().createFromElements(attestations));
-    when(body.getAttesterSlashings())
-        .thenReturn(bodySchema.getAttesterSlashingsSchema().createFromElements(attesterSlashings));
+        .thenReturn(bodySchema.getAttestationsSchema().createFromElements(List.of(attestation)));
     final BeaconBlock block = mock(BeaconBlock.class);
     when(block.getSlot()).thenReturn(UInt64.ONE);
     when(block.getBody()).thenReturn(body);
@@ -336,21 +314,6 @@ class GossipXmssSignaturesPqTest {
         attestationData(),
         Collections.nCopies(signatures, XmssSignature.empty()),
         schema.getCommitteeBitsSchema().orElseThrow().ofBits(0));
-  }
-
-  /** An attester slashing of two attesters, with the given signature counts. */
-  private AttesterSlashing attesterSlashing(final int signatures1, final int signatures2) {
-    return schemaDefinitions
-        .getAttesterSlashingSchema()
-        .create(indexedAttestation(signatures1), indexedAttestation(signatures2));
-  }
-
-  private IndexedAttestation indexedAttestation(final int signatures) {
-    final IndexedAttestationSchema schema = schemaDefinitions.getIndexedAttestationSchema();
-    return schema.create(
-        schema.getAttestingIndicesSchema().of(UInt64.ZERO, UInt64.ONE),
-        attestationData(),
-        Collections.nCopies(signatures, XmssSignature.empty()));
   }
 
   private static AttestationData attestationData() {

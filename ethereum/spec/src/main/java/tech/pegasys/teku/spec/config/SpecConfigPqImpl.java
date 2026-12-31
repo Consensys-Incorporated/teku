@@ -26,8 +26,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   private final int maxOrbitAttestationSignaturesPerBlock;
   private final int maxAttestationsIzar;
   private final int maxAttestationSignaturesPerBlock;
-  private final int maxAttesterSlashingSignaturesPerBlock;
-  private final int maxAttesterSlashingsIzar;
   private final UInt64 maxEffectiveBalanceIzar;
   private final int unregisteredValidatorWithdrawabilityDelay;
   private final int coreSize;
@@ -43,8 +41,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       final int maxOrbitAttestationSignaturesPerBlock,
       final int maxAttestationsIzar,
       final int maxAttestationSignaturesPerBlock,
-      final int maxAttesterSlashingSignaturesPerBlock,
-      final int maxAttesterSlashingsIzar,
       final UInt64 maxEffectiveBalanceIzar,
       final int unregisteredValidatorWithdrawabilityDelay,
       final int coreSize,
@@ -58,8 +54,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     this.maxOrbitAttestationSignaturesPerBlock = maxOrbitAttestationSignaturesPerBlock;
     this.maxAttestationsIzar = maxAttestationsIzar;
     this.maxAttestationSignaturesPerBlock = maxAttestationSignaturesPerBlock;
-    this.maxAttesterSlashingSignaturesPerBlock = maxAttesterSlashingSignaturesPerBlock;
-    this.maxAttesterSlashingsIzar = maxAttesterSlashingsIzar;
     this.maxEffectiveBalanceIzar = maxEffectiveBalanceIzar;
     this.unregisteredValidatorWithdrawabilityDelay = unregisteredValidatorWithdrawabilityDelay;
     this.coreSize = coreSize;
@@ -101,16 +95,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   @Override
   public int getMaxAttestationSignaturesPerBlock() {
     return maxAttestationSignaturesPerBlock;
-  }
-
-  @Override
-  public int getMaxAttesterSlashingSignaturesPerBlock() {
-    return maxAttesterSlashingSignaturesPerBlock;
-  }
-
-  @Override
-  public int getMaxAttesterSlashingsIzar() {
-    return maxAttesterSlashingsIzar;
   }
 
   @Override
@@ -163,8 +147,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         && maxOrbitAttestationSignaturesPerBlock == that.maxOrbitAttestationSignaturesPerBlock
         && maxAttestationsIzar == that.maxAttestationsIzar
         && maxAttestationSignaturesPerBlock == that.maxAttestationSignaturesPerBlock
-        && maxAttesterSlashingSignaturesPerBlock == that.maxAttesterSlashingSignaturesPerBlock
-        && maxAttesterSlashingsIzar == that.maxAttesterSlashingsIzar
         && maxEffectiveBalanceIzar.equals(that.maxEffectiveBalanceIzar)
         && unregisteredValidatorWithdrawabilityDelay
             == that.unregisteredValidatorWithdrawabilityDelay
@@ -184,8 +166,6 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         maxOrbitAttestationSignaturesPerBlock,
         maxAttestationsIzar,
         maxAttestationSignaturesPerBlock,
-        maxAttesterSlashingSignaturesPerBlock,
-        maxAttesterSlashingsIzar,
         maxEffectiveBalanceIzar,
         unregisteredValidatorWithdrawabilityDelay,
         coreSize,

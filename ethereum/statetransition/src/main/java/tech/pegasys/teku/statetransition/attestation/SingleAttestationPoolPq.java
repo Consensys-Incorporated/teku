@@ -40,7 +40,6 @@ import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
-import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SingleAttestation;
 import tech.pegasys.teku.spec.datastructures.operations.SingleAttestationSchema;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
@@ -229,27 +228,14 @@ public class SingleAttestationPoolPq extends AggregatingAttestationPool {
     }
   }
 
+  /**
+   * compute_block_attestations from the pooled single attestations in order of priority. Each
+   * single attestation is checked against {@code stateAtBlockSlot}, so one from another branch is
+   * left out.
+   */
   @Override
   public SszList<Attestation> getAttestationsForBlock(
       final BeaconState stateAtBlockSlot, final AttestationForkChecker forkChecker) {
-    return getAttestationsForBlock(stateAtBlockSlot, List.of());
-  }
-
-  @Override
-  public SszList<Attestation> getAttestationsForBlock(
-      final BeaconState stateAtBlockSlot,
-      final AttestationForkChecker forkChecker,
-      final SszList<AttesterSlashing> attesterSlashings) {
-    return getAttestationsForBlock(stateAtBlockSlot, attesterSlashings);
-  }
-
-  /**
-   * compute_block_attestations from the pooled single attestations in order of priority, within the
-   * signatures that the block's {@code attesterSlashings} leave. Each single attestation is checked
-   * against {@code stateAtBlockSlot}, so one from another branch is left out.
-   */
-  public SszList<Attestation> getAttestationsForBlock(
-      final BeaconState stateAtBlockSlot, final Iterable<AttesterSlashing> attesterSlashings) {
     final OrbitMeasurement.Packing packing = OrbitMeasurement.packing(stateAtBlockSlot.getSlot());
     try {
       final SpecVersion specVersion = spec.atSlot(stateAtBlockSlot.getSlot());
@@ -257,7 +243,7 @@ public class SingleAttestationPoolPq extends AggregatingAttestationPool {
           getSingleAttestationsByPriority(stateAtBlockSlot, packing::selectionCut);
       final BlockAttestations packed =
           AttestationUtilPq.required(specVersion.getAttestationUtil())
-              .computeBlockAttestationsCounted(stateAtBlockSlot, singles, attesterSlashings);
+              .computeBlockAttestationsCounted(stateAtBlockSlot, singles);
       final SszList<Attestation> attestations =
           specVersion
               .getSchemaDefinitions()

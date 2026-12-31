@@ -201,6 +201,7 @@ public class TestSpecFactory {
       case FULU -> createMinimalFulu(configAdapter);
       case GLOAS -> createMinimalGloas(configAdapter);
       case HEZE -> createMinimalHeze(configAdapter);
+      case IZAR -> createMinimalPq(configAdapter);
       default ->
           throw new IllegalArgumentException(
               "Attester slashings can't be disabled at " + specMilestone);

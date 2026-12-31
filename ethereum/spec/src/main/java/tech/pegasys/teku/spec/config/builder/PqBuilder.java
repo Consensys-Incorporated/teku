@@ -35,8 +35,6 @@ public class PqBuilder extends BaseForkBuilder
   private Integer maxOrbitAttestationSignaturesPerBlock;
   private Integer maxAttestationsIzar;
   private Integer maxAttestationSignaturesPerBlock;
-  private Integer maxAttesterSlashingSignaturesPerBlock;
-  private Integer maxAttesterSlashingsIzar;
   private UInt64 maxEffectiveBalanceIzar;
   private Integer unregisteredValidatorWithdrawabilityDelay;
   private Integer coreSize;
@@ -61,8 +59,6 @@ public class PqBuilder extends BaseForkBuilder
             maxOrbitAttestationSignaturesPerBlock,
             maxAttestationsIzar,
             maxAttestationSignaturesPerBlock,
-            maxAttesterSlashingSignaturesPerBlock,
-            maxAttesterSlashingsIzar,
             maxEffectiveBalanceIzar,
             unregisteredValidatorWithdrawabilityDelay,
             coreSize,
@@ -107,19 +103,6 @@ public class PqBuilder extends BaseForkBuilder
       final Integer maxAttestationSignaturesPerBlock) {
     checkNotNull(maxAttestationSignaturesPerBlock);
     this.maxAttestationSignaturesPerBlock = maxAttestationSignaturesPerBlock;
-    return this;
-  }
-
-  public PqBuilder maxAttesterSlashingSignaturesPerBlock(
-      final Integer maxAttesterSlashingSignaturesPerBlock) {
-    checkNotNull(maxAttesterSlashingSignaturesPerBlock);
-    this.maxAttesterSlashingSignaturesPerBlock = maxAttesterSlashingSignaturesPerBlock;
-    return this;
-  }
-
-  public PqBuilder maxAttesterSlashingsIzar(final Integer maxAttesterSlashingsIzar) {
-    checkNotNull(maxAttesterSlashingsIzar);
-    this.maxAttesterSlashingsIzar = maxAttesterSlashingsIzar;
     return this;
   }
 
@@ -189,8 +172,6 @@ public class PqBuilder extends BaseForkBuilder
     constants.put("maxOrbitAttestationSignaturesPerBlock", maxOrbitAttestationSignaturesPerBlock);
     constants.put("maxAttestationsIzar", maxAttestationsIzar);
     constants.put("maxAttestationSignaturesPerBlock", maxAttestationSignaturesPerBlock);
-    constants.put("maxAttesterSlashingSignaturesPerBlock", maxAttesterSlashingSignaturesPerBlock);
-    constants.put("maxAttesterSlashingsIzar", maxAttesterSlashingsIzar);
     constants.put("maxEffectiveBalanceIzar", maxEffectiveBalanceIzar);
     constants.put(
         "unregisteredValidatorWithdrawabilityDelay", unregisteredValidatorWithdrawabilityDelay);

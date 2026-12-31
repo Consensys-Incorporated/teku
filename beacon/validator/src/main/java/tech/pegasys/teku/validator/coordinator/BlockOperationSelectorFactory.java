@@ -19,7 +19,6 @@ import static tech.pegasys.teku.kzg.KZG.CELLS_PER_EXT_BLOB;
 import static tech.pegasys.teku.statetransition.datacolumns.util.DataColumnSidecarELManagerImpl.DATA_COLUMN_SIDECAR_COMPUTATION_HISTOGRAM;
 
 import com.google.common.base.Suppliers;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -39,12 +38,10 @@ import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
-import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigCapella;
 import tech.pegasys.teku.spec.config.SpecConfigElectra;
 import tech.pegasys.teku.spec.config.SpecConfigFulu;
-import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.blobs.BlobKzgCommitmentsSchema;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.Blob;
@@ -76,7 +73,6 @@ import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SignedBlsToExecutionChange;
 import tech.pegasys.teku.spec.datastructures.operations.SignedVoluntaryExit;
-import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.common.SlotCaches;
@@ -86,7 +82,6 @@ import tech.pegasys.teku.spec.datastructures.type.SszKZGProof;
 import tech.pegasys.teku.spec.executionlayer.ExecutionLayerBlockProductionManager;
 import tech.pegasys.teku.spec.logic.versions.deneb.helpers.MiscHelpersDeneb;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
-import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsBellatrix;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsDeneb;
@@ -221,33 +216,24 @@ public class BlockOperationSelectorFactory {
         setExecutionPayloadBid = COMPLETE;
       }
 
-      final Optional<SpecConfigPq> specConfigPq = specConfig.toVersionPq();
-
-      // Collect slashings to include. From PQ, attester slashings come first: the attestations
-      // get the signatures they leave.
-      final Set<UInt64> exitedValidators = new HashSet<>();
-      final SszList<AttesterSlashing> attesterSlashings =
-          specConfigPq.isPresent()
-              ? getAttesterSlashingsForPqBlock(blockSlotState, specConfigPq.get(), exitedValidators)
-              : attesterSlashingPool.getItemsForBlock(
-                  blockSlotState,
-                  getMaxAttesterSlashings(specConfig),
-                  slashing ->
-                      !exitedValidators.containsAll(slashing.getIntersectingValidatorIndices()),
-                  slashing -> exitedValidators.addAll(slashing.getIntersectingValidatorIndices()));
-
       final BeaconState attestationRewardState =
           spec.getStateForAttestationRewardCalculation(
               blockSlotState,
               blockProductionContext.parentPayloadStatus()
                   == ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL);
-      final AttestationForkChecker forkChecker = new AttestationForkChecker(spec, blockSlotState);
       final SszList<Attestation> attestations =
-          specConfigPq.isPresent()
-              ? attestationPool.getAttestationsForBlock(
-                  attestationRewardState, forkChecker, attesterSlashings)
-              : attestationPool.getAttestationsForBlock(attestationRewardState, forkChecker);
+          attestationPool.getAttestationsForBlock(
+              attestationRewardState, new AttestationForkChecker(spec, blockSlotState));
       blockProductionContext.blockProductionPerformance().getAttestationsForBlock();
+
+      // Collect slashings to include
+      final Set<UInt64> exitedValidators = new HashSet<>();
+      final SszList<AttesterSlashing> attesterSlashings =
+          attesterSlashingPool.getItemsForBlock(
+              blockSlotState,
+              getMaxAttesterSlashings(specConfig),
+              slashing -> !exitedValidators.containsAll(slashing.getIntersectingValidatorIndices()),
+              slashing -> exitedValidators.addAll(slashing.getIntersectingValidatorIndices()));
 
       final SszList<ProposerSlashing> proposerSlashings =
           proposerSlashingPool.getItemsForBlock(
@@ -384,63 +370,6 @@ public class BlockOperationSelectorFactory {
             voluntaryExitPredicate(
                 blockSlotState, exitedValidators, exit, validatorsWithConflictingParentRequests),
         exit -> exitedValidators.add(exit.getMessage().getValidatorIndex()));
-  }
-
-  /**
-   * PQ's attester slashings (validator.md, Attester slashings). Each keeps only the shared indices
-   * that can still be slashed and that no slashing before it covers, split into slashings of at
-   * most half of {@code MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK} indices, up to {@code
-   * MAX_ATTESTER_SLASHINGS_IZAR} slashings and {@code MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK}
-   * signatures in all.
-   */
-  private SszList<AttesterSlashing> getAttesterSlashingsForPqBlock(
-      final BeaconState blockSlotState,
-      final SpecConfigPq specConfig,
-      final Set<UInt64> slashedValidators) {
-    final SpecVersion specVersion = spec.atSlot(blockSlotState.getSlot());
-    final AttestationUtilPq attestationUtil =
-        AttestationUtilPq.required(specVersion.getAttestationUtil());
-    final int maxSlashings = specConfig.getMaxAttesterSlashingsIzar();
-    final int maxSignatures = specConfig.getMaxAttesterSlashingSignaturesPerBlock();
-    final UInt64 epoch = spec.getCurrentEpoch(blockSlotState);
-    final SszList<Validator> validators = blockSlotState.getValidators();
-    final List<AttesterSlashing> selected = new ArrayList<>();
-    int signatureCount = 0;
-    for (final AttesterSlashing pooled :
-        attesterSlashingPool.getItemsForBlock(
-            blockSlotState,
-            maxSlashings,
-            slashing -> !slashedValidators.containsAll(slashing.getIntersectingValidatorIndices()),
-            slashing -> {})) {
-      final List<UInt64> indices =
-          pooled.getIntersectingValidatorIndices().stream()
-              .filter(index -> !slashedValidators.contains(index))
-              .filter(index -> index.isLessThan(validators.size()))
-              .filter(
-                  index ->
-                      specVersion
-                          .predicates()
-                          .isSlashableValidator(validators.get(index.intValue()), epoch))
-              .sorted()
-              .toList();
-      int start = 0;
-      while (start < indices.size() && selected.size() < maxSlashings) {
-        final int room = Math.min(maxSignatures / 2, (maxSignatures - signatureCount) / 2);
-        if (room == 0) {
-          break;
-        }
-        final List<UInt64> part = indices.subList(start, Math.min(start + room, indices.size()));
-        selected.addAll(attestationUtil.splitAttesterSlashing(pooled, part, part.size()));
-        signatureCount += 2 * part.size();
-        slashedValidators.addAll(part);
-        start += part.size();
-      }
-    }
-    return specVersion
-        .getSchemaDefinitions()
-        .getBeaconBlockBodySchema()
-        .getAttesterSlashingsSchema()
-        .createFromElements(selected);
   }
 
   private static int getMaxAttesterSlashings(final SpecConfig specConfig) {

@@ -105,7 +105,7 @@ public class BeaconBlockBodySchemaPq
         namedSchema(
             BlockBodyFields.ATTESTER_SLASHINGS,
             SszProgressiveListSchema.create(
-                attesterSlashingSchema, specConfig.getMaxAttesterSlashingsIzar())),
+                attesterSlashingSchema, specConfig.getMaxAttesterSlashingsElectra())),
         namedSchema(
             BlockBodyFields.ATTESTATIONS,
             (SszSchema<SszList<Attestation>>)

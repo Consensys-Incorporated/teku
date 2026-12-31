@@ -35,14 +35,12 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.config.builder.SpecConfigBuilder;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
-import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
 import tech.pegasys.teku.spec.datastructures.operations.SingleAttestation;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.altair.BeaconStateAltair;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.signatures.SigningRootUtil;
-import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.spec.util.pq.PqTestGenesis;
 import tech.pegasys.teku.spec.util.pq.PqTestKeys;
 import tech.pegasys.teku.xmss.XmssConstants;
@@ -84,7 +82,7 @@ class BlockAttestationsPqTest {
             committee1.subList(1, committee1.size()), other, reversed(committee0), List.of(repeat));
 
     final List<Attestation> attestations =
-        attestationUtil(spec).computeBlockAttestations(state, singles, List.of());
+        attestationUtil(spec).computeBlockAttestations(state, singles);
 
     assertThat(attestations).extracting(Attestation::getData).containsExactly(head, otherIndex);
     final Attestation first = attestations.get(0);
@@ -146,8 +144,7 @@ class BlockAttestationsPqTest {
                     committee.subList(0, 1),
                     other.subList(0, 1),
                     List.of(repeat),
-                    committee.subList(1, committee.size())),
-                List.of());
+                    committee.subList(1, committee.size())));
     assertThat(attestations).hasSize(1);
     assertThat(attestations.get(0).getData()).isEqualTo(head);
     assertThat(bits(attestations.get(0).getAggregationBits()))
@@ -159,15 +156,14 @@ class BlockAttestationsPqTest {
     final Spec twoSignaturesTwoAttestations = specWithoutXmss(limits(2, 2));
     attestations =
         attestationUtil(twoSignaturesTwoAttestations)
-            .computeBlockAttestations(
-                state, concat(committee.subList(0, 2), other.subList(0, 1)), List.of());
+            .computeBlockAttestations(state, concat(committee.subList(0, 2), other.subList(0, 1)));
     assertThat(attestations).extracting(Attestation::getData).containsExactly(head);
     assertThat(attestations.get(0).getXmssSignatures())
         .isEqualTo(orderedSignatures(committee.subList(0, 2)));
 
     assertThat(
             attestationUtil(threeSignaturesOneAttestation)
-                .computeBlockAttestations(state, List.of(), List.of()))
+                .computeBlockAttestations(state, List.of()))
         .isEmpty();
   }
 
@@ -202,7 +198,7 @@ class BlockAttestationsPqTest {
     final List<Attestation> attestations =
         attestationUtil(spec)
             .computeBlockAttestations(
-                state, concat(List.of(wrongCommittee, outOfRange), committee), List.of());
+                state, concat(List.of(wrongCommittee, outOfRange), committee));
 
     assertThat(attestations).hasSize(1);
     assertThat(attestations.get(0).getCommitteeIndicesRequired()).containsExactly(COMMITTEE_0);
@@ -234,8 +230,7 @@ class BlockAttestationsPqTest {
 
     final List<Attestation> attestations =
         attestationUtil(spec)
-            .computeBlockAttestations(
-                state, concat(List.of(otherKey), committee.subList(1, 3)), List.of());
+            .computeBlockAttestations(state, concat(List.of(otherKey), committee.subList(1, 3)));
 
     assertThat(attestations).hasSize(1);
     final Attestation attestation = attestations.get(0);
@@ -252,12 +247,12 @@ class BlockAttestationsPqTest {
   }
 
   /**
-   * With more includable single attestations than a block can carry, and one attester slashing of
-   * one shared index, the attestations fill only the signatures the slashing leaves. The spec's
-   * test reaches the limit with 1,024 validators; here the limit is lowered to 32 instead.
+   * With more includable single attestations than a block can carry, the attestations fill its
+   * signature limit. The spec's test reaches the limit with 1,024 validators; here the limit is
+   * lowered to 32 instead.
    */
   @Test
-  void leaveRoomForAttesterSlashing() {
+  void fillTheSignatureLimit() {
     final int maxSignatures = 32;
     final Spec spec = specWithoutXmss(limits(maxSignatures, 16));
     final BeaconState state = stateAtSlot(spec, 8);
@@ -269,24 +264,20 @@ class BlockAttestationsPqTest {
       }
     }
     assertThat(singles).hasSize(VALIDATOR_COUNT);
-    final AttesterSlashing attesterSlashing =
-        new DataStructureUtil(spec)
-            .randomAttesterSlashing(singles.get(0).getValidatorIndexRequired());
 
     final List<Attestation> attestations =
-        attestationUtil(spec).computeBlockAttestations(state, singles, List.of(attesterSlashing));
+        attestationUtil(spec).computeBlockAttestations(state, singles);
 
-    // The slashing's two signatures and the attestations' fill the block
-    final long attestationSignatures =
-        attestations.stream()
-            .mapToLong(attestation -> attestation.getAggregationBits().getBitCount())
-            .sum();
-    assertThat(attestationSignatures + 2).isEqualTo(maxSignatures);
+    assertThat(
+            attestations.stream()
+                .mapToLong(attestation -> attestation.getAggregationBits().getBitCount())
+                .sum())
+        .isEqualTo(maxSignatures);
     assertThat(
             attestations.stream()
                 .mapToLong(attestation -> attestation.getXmssSignatures().size())
                 .sum())
-        .isEqualTo(attestationSignatures);
+        .isEqualTo(maxSignatures);
 
     final BeaconState postState = includeInBlock(spec, state, attestations);
     final BeaconStateAltair postStateAltair = BeaconStateAltair.required(postState);
@@ -300,7 +291,7 @@ class BlockAttestationsPqTest {
                             .get()
                         != 0)
             .count();
-    assertThat(credited).isEqualTo(maxSignatures - 2);
+    assertThat(credited).isEqualTo(maxSignatures);
   }
 
   private static Spec specWithoutXmss(final Consumer<SpecConfigBuilder> adapter) {

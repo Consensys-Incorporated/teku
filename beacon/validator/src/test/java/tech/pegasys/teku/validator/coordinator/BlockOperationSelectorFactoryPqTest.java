@@ -87,9 +87,9 @@ import tech.pegasys.teku.validator.api.ClientGraffitiAppendFormat;
 
 /**
  * A PQ block body (validator.md, Constructing the BeaconBlockBody): the proposer's VRF proof as its
- * RANDAO reveal, attester slashings first and split, attestations within the signatures they leave,
- * and none of the operations PQ removes. Limits are lowered so that 64 validators reach them: at
- * most 4 attester slashing signatures (2 indices a slashing) and 10 signatures in all.
+ * RANDAO reveal, attestations within the signature limit, which attester slashings don't count
+ * towards, and none of the operations PQ removes. The limit is lowered to 6 signatures so that 64
+ * validators reach it.
  */
 class BlockOperationSelectorFactoryPqTest {
   private static final int VALIDATOR_COUNT = 64;
@@ -100,8 +100,8 @@ class BlockOperationSelectorFactoryPqTest {
           builder ->
               builder.pqBuilder(
                   pq ->
-                      pq.maxAttestationSignaturesPerBlock(10)
-                          .maxAttesterSlashingSignaturesPerBlock(4)));
+                      pq.maxAttestationSignaturesPerBlock(6)
+                          .maxOrbitAttestationSignaturesPerBlock(6)));
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
   private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
   private final ChainBuilder chainBuilder =
@@ -220,7 +220,7 @@ class BlockOperationSelectorFactoryPqTest {
       singles.addAll(signedSingles(committeeIndex));
     }
     singles.forEach(single -> attestationPool.add(ValidatableAttestation.from(spec, single)));
-    // A double vote by three validators, which only two signatures of each attestation can carry
+    // A double vote by three validators
     final List<UInt64> doubleVoters =
         List.of(UInt64.valueOf(3), UInt64.valueOf(7), UInt64.valueOf(11));
     safeJoin(attesterSlashingPool.addLocal(doubleVote(doubleVoters)));
@@ -237,17 +237,16 @@ class BlockOperationSelectorFactoryPqTest {
 
     final BeaconBlock block = blockAndState.getBlock();
     final BeaconBlockBodyPq body = BeaconBlockBodyPq.required(block.getBody());
-    // The first two double voters, in one slashing of two indices: four signatures
     assertThat(body.getAttesterSlashings()).hasSize(1);
     assertThat(body.getAttesterSlashings().get(0).getIntersectingValidatorIndices())
-        .containsExactlyInAnyOrder(doubleVoters.get(0), doubleVoters.get(1));
-    // The attestations take the six signatures left
+        .containsExactlyInAnyOrderElementsOf(doubleVoters);
+    // The attestations still get all six signatures
     assertThat(
             body.getAttestations().stream()
                 .mapToInt(attestation -> attestation.getAggregationBits().getBitCount())
                 .sum())
         .isEqualTo(6);
-    assertThat(BeaconStateAccessorsPq.getAttestationSignatureCount(body)).isEqualTo(10);
+    assertThat(BeaconStateAccessorsPq.getAttestationSignatureCount(body)).isEqualTo(6);
     verifyNoInteractions(eth1DataCache, depositProvider, voluntaryExitPool);
 
     final SignedBeaconBlock signedBlock =
@@ -265,7 +264,7 @@ class BlockOperationSelectorFactoryPqTest {
     assertThat(postState.hashTreeRoot()).isEqualTo(blockAndState.getState().hashTreeRoot());
     assertThat(postState.getValidators().get(3).isSlashed()).isTrue();
     assertThat(postState.getValidators().get(7).isSlashed()).isTrue();
-    assertThat(postState.getValidators().get(11).isSlashed()).isFalse();
+    assertThat(postState.getValidators().get(11).isSlashed()).isTrue();
   }
 
   @Test

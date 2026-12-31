@@ -43,8 +43,6 @@ import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrate
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyStore;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
-import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashing;
-import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestation;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.ForkInfo;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
@@ -223,8 +221,8 @@ public class GossipValidationHelper {
   }
 
   /**
-   * has_valid_signature_counts: whether a PQ block carries no more signatures than block processing
-   * accepts. Blocks before PQ have no such limit.
+   * has_valid_signature_counts: whether a PQ block carries no more attestation signatures than
+   * block processing accepts. Blocks before PQ have no such limit.
    */
   public boolean hasValidSignatureCounts(final BeaconBlock block) {
     return block
@@ -239,8 +237,7 @@ public class GossipValidationHelper {
 
   /**
    * Izar's beacon_block topic: whether each attestation has one signature for each set aggregation
-   * bit, and each indexed attestation of an attester slashing one for each attesting index.
-   * has_valid_signature_counts counts attesters, not signatures. Blocks before Izar pass.
+   * bit. has_valid_signature_counts counts attesters, not signatures. Blocks before Izar pass.
    */
   public boolean hasOneSignaturePerAttester(final BeaconBlock block) {
     final Optional<BeaconBlockBodyPq> maybeBody = block.getBody().toVersionPq();
@@ -253,18 +250,7 @@ public class GossipValidationHelper {
         return false;
       }
     }
-    for (final AttesterSlashing attesterSlashing : body.getAttesterSlashings()) {
-      if (!hasOneSignaturePerIndex(attesterSlashing.getAttestation1())
-          || !hasOneSignaturePerIndex(attesterSlashing.getAttestation2())) {
-        return false;
-      }
-    }
     return true;
-  }
-
-  private static boolean hasOneSignaturePerIndex(final IndexedAttestation indexedAttestation) {
-    return indexedAttestation.getXmssSignatureCount()
-        == indexedAttestation.getAttestingIndices().size();
   }
 
   private boolean verifyXmss(

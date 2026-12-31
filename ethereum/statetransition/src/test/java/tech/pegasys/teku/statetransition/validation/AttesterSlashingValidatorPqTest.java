@@ -28,8 +28,8 @@ import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
-import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.BeaconBlockBodyPq;
 import tech.pegasys.teku.spec.datastructures.interop.MockStartValidatorKeyPairFactory;
 import tech.pegasys.teku.spec.datastructures.operations.AttestationData;
@@ -47,37 +47,27 @@ import tech.pegasys.teku.storage.client.RecentChainData;
 import tech.pegasys.teku.xmss.XmssSignature;
 
 /**
- * The PQ attester slashing topic rejects a slashing with more signatures than a block can carry
- * (p2p-interface.md, attester_slashing). Ports the gossip cases of the spec's
- * test_attester_slashing_gossip, signed with the test XMSS keys.
+ * Izar has no signature limit for attester slashings, and ignores them from
+ * ATTESTER_SLASHINGS_DISABLED_EPOCH as the forks before it do. Signed with the test XMSS keys.
  */
 class AttesterSlashingValidatorPqTest {
   private static final int VALIDATOR_COUNT = 64;
   // Small enough for 64 validators to exceed
-  private static final int MAX_SIGNATURES = 16;
-  private static final String TOO_MANY = "too many attester slashing signatures";
+  private static final int MAX_ATTESTATION_SIGNATURES = 16;
 
   private final Map<String, XmssSignature> signatures = new HashMap<>();
 
   @Test
-  void rejectsAnOversizedAttesterSlashing() {
-    final Spec spec = specWithSignatureLimit(MAX_SIGNATURES);
+  void acceptsMoreSignaturesThanABlocksAttestationsCanCarryAndABlockThenIncludesThem() {
+    final Spec spec =
+        TestSpecFactory.createMinimalPq(
+            builder ->
+                builder.pqBuilder(
+                    pq ->
+                        pq.maxAttestationSignaturesPerBlock(MAX_ATTESTATION_SIGNATURES)
+                            .maxOrbitAttestationSignaturesPerBlock(MAX_ATTESTATION_SIGNATURES)));
     final ChainBuilder chainBuilder = genesis(spec);
-    final AttesterSlashing slashing =
-        doubleVote(
-            spec, chainBuilder, range(MAX_SIGNATURES / 2 + 1), range(MAX_SIGNATURES / 2 + 1));
-
-    final InternalValidationResult result = validate(spec, chainBuilder, slashing);
-
-    assertThat(result.isReject()).isTrue();
-    assertThat(result.getDescription()).contains(TOO_MANY);
-  }
-
-  @Test
-  void acceptsATrimmedAttesterSlashingThatABlockThenIncludes() {
-    final Spec spec = specWithSignatureLimit(MAX_SIGNATURES);
-    final ChainBuilder chainBuilder = genesis(spec);
-    final List<Integer> indices = range(MAX_SIGNATURES / 2);
+    final List<Integer> indices = range(MAX_ATTESTATION_SIGNATURES + 1);
     final AttesterSlashing slashing = doubleVote(spec, chainBuilder, indices, indices);
 
     assertThat(validate(spec, chainBuilder, slashing).isAccept()).isTrue();
@@ -89,7 +79,7 @@ class AttesterSlashingValidatorPqTest {
                 .getBlock()
                 .getMessage()
                 .getBody());
-    assertThat(BeaconStateAccessorsPq.getAttestationSignatureCount(body)).isEqualTo(MAX_SIGNATURES);
+    assertThat(BeaconStateAccessorsPq.getAttestationSignatureCount(body)).isZero();
     final BeaconState state = chainBuilder.getLatestBlockAndState().getState();
     for (final int index : indices) {
       assertThat(state.getValidators().get(index).isSlashed()).isTrue();
@@ -97,52 +87,16 @@ class AttesterSlashingValidatorPqTest {
   }
 
   @Test
-  void rejectsASlashingOneSignatureOverItsOwnLimitAndAcceptsOneAtIt() {
+  void ignoresAnAttesterSlashingOnceTheyAreDisabled() {
     final Spec spec =
-        TestSpecFactory.createMinimalPq(); // the preset: 64 slashing signatures, 128 in all
-    final SpecConfigPq config = SpecConfigPq.required(spec.getGenesisSpecConfig());
-    final int limit = config.getMaxAttesterSlashingSignaturesPerBlock();
-    assertThat(limit).isLessThan(config.getMaxAttestationSignaturesPerBlock());
-    final int half = limit / 2;
+        TestSpecFactory.createMinimalWithAttesterSlashingsDisabledEpoch(
+            SpecMilestone.IZAR, UInt64.ZERO);
     final ChainBuilder chainBuilder = genesis(spec);
 
-    final InternalValidationResult over =
-        validate(spec, chainBuilder, doubleVote(spec, chainBuilder, range(half), range(half + 1)));
-    assertThat(over.isReject()).isTrue();
-    assertThat(over.getDescription()).contains(TOO_MANY);
-
-    final InternalValidationResult at =
-        validate(spec, chainBuilder, doubleVote(spec, chainBuilder, range(half), range(half)));
-    assertThat(at.isAccept()).isTrue();
-  }
-
-  @Test
-  void rejectsAnOversizedSlashingEvenWhenItsIndicesWereSeen() {
-    final Spec spec = specWithSignatureLimit(MAX_SIGNATURES);
-    final ChainBuilder chainBuilder = genesis(spec);
-    final AttesterSlashingValidator validator = validator(spec, chainBuilder);
-    final List<Integer> indices = range(MAX_SIGNATURES / 2);
     assertThat(
-            safeJoin(validator.validateForGossip(doubleVote(spec, chainBuilder, indices, indices)))
-                .isAccept())
+            validate(spec, chainBuilder, doubleVote(spec, chainBuilder, range(1), range(1)))
+                .isIgnore())
         .isTrue();
-
-    // The size check comes before the check for indices already seen
-    final InternalValidationResult result =
-        safeJoin(
-            validator.validateForGossip(
-                doubleVote(spec, chainBuilder, range(MAX_SIGNATURES / 2 + 1), indices)));
-    assertThat(result.isReject()).isTrue();
-    assertThat(result.getDescription()).contains(TOO_MANY);
-  }
-
-  private static Spec specWithSignatureLimit(final int maxSignatures) {
-    return TestSpecFactory.createMinimalPq(
-        builder ->
-            builder.pqBuilder(
-                pq ->
-                    pq.maxAttestationSignaturesPerBlock(maxSignatures)
-                        .maxAttesterSlashingSignaturesPerBlock(maxSignatures)));
   }
 
   private static ChainBuilder genesis(final Spec spec) {

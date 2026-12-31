@@ -255,28 +255,21 @@ class BeaconStateAccessorsPqTest {
   }
 
   @Test
-  void signatureCountsCoverAttestationsAndBothSidesOfSlashings() {
-    // Minimal: MAX_ATTESTATION_SIGNATURES_PER_BLOCK 128, MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
-    // 64
+  void signatureCountsCoverAttestationsOnly() {
+    // Minimal: MAX_ATTESTATION_SIGNATURES_PER_BLOCK 128
     final BeaconBlockBodyPq body =
         body(List.of(attestation(3), attestation(2)), List.of(slashing(2, 1)));
-    assertThat(BeaconStateAccessorsPq.getAttestationSignatureCount(body)).isEqualTo(8);
-    assertThat(BeaconStateAccessorsPq.getAttesterSlashingSignatureCount(body)).isEqualTo(3);
+    assertThat(BeaconStateAccessorsPq.getAttestationSignatureCount(body)).isEqualTo(5);
     assertThat(accessors.hasValidSignatureCounts(body)).isTrue();
 
-    final BeaconBlockBodyPq tooManySlashingSignatures = body(List.of(), List.of(slashing(40, 25)));
-    assertThat(accessors.hasValidSignatureCounts(tooManySlashingSignatures)).isFalse();
+    final BeaconBlockBodyPq atTheLimit =
+        body(List.of(attestation(100), attestation(28)), List.of(slashing(20, 9)));
+    assertThat(BeaconStateAccessorsPq.getAttestationSignatureCount(atTheLimit)).isEqualTo(128);
+    assertThat(accessors.hasValidSignatureCounts(atTheLimit)).isTrue();
 
-    // Attester slashings count towards the attestation limit too
     final BeaconBlockBodyPq tooManySignatures =
-        body(List.of(attestation(100)), List.of(slashing(20, 9)));
-    assertThat(BeaconStateAccessorsPq.getAttestationSignatureCount(tooManySignatures))
-        .isEqualTo(129);
+        body(List.of(attestation(100), attestation(29)), List.of());
     assertThat(accessors.hasValidSignatureCounts(tooManySignatures)).isFalse();
-    assertThat(
-            accessors.hasValidSignatureCounts(
-                body(List.of(attestation(99)), List.of(slashing(20, 9)))))
-        .isTrue();
   }
 
   private BeaconBlockBodyPq body(

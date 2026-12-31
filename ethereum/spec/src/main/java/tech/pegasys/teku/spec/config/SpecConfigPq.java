@@ -42,11 +42,7 @@ public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
 
   int getMaxAttestationSignaturesPerBlock();
 
-  int getMaxAttesterSlashingSignaturesPerBlock();
-
   int getMaxOrbitAttestationSignaturesPerBlock();
-
-  int getMaxAttesterSlashingsIzar();
 
   // Config
   int getUnregisteredValidatorWithdrawabilityDelay();

@@ -50,7 +50,6 @@ import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
-import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.spec.util.pq.PqTestGenesis;
 import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurement;
 import tech.pegasys.teku.statetransition.cl.measurement.ClMeasurementMetrics;
@@ -90,8 +89,8 @@ class SingleAttestationPoolPqTest {
 
   @Test
   void dropsSingleAttestationsWhoseTargetIsOlderThanThePreviousEpoch() {
-    final BeaconState state = stateAtSlot(spec, 17);
     for (final long slot : List.of(7L, 8L, 16L)) {
+      final BeaconState state = stateAtSlot(spec, slot + 1);
       fakeSingles(state, attestationData(state, UInt64.valueOf(slot), UInt64.ZERO), COMMITTEE_0, 0)
           .forEach(this::add);
     }
@@ -132,9 +131,7 @@ class SingleAttestationPoolPqTest {
     // The first two attesters already have this data's flags in the block's state
     final BeaconState credited =
         process(
-            state,
-            attestationUtil(spec)
-                .computeBlockAttestations(state, committee.subList(0, 2), List.of()));
+            state, attestationUtil(spec).computeBlockAttestations(state, committee.subList(0, 2)));
     // The third votes twice, for data that differ only in the head root: both earn the
     // same flags, so only the first counts
     final AttestationData otherHead =
@@ -224,7 +221,7 @@ class SingleAttestationPoolPqTest {
   }
 
   @Test
-  void packsBlockAttestationsWithinTheSignaturesTheAttesterSlashingsLeave() {
+  void packsBlockAttestationsWithinTheSignatureLimit() {
     final Spec limitedSpec = specWithoutXmss(maxSignatures(6));
     final SingleAttestationPoolPq limitedPool = createPool(limitedSpec);
     final BeaconState state = stateAtSlot(limitedSpec, 2);
@@ -234,20 +231,13 @@ class SingleAttestationPoolPqTest {
     singles.forEach(single -> limitedPool.add(ValidatableAttestation.from(limitedSpec, single)));
 
     final SszList<Attestation> attestations =
-        limitedPool.getAttestationsForBlock(
-            state,
-            List.of(
-                new DataStructureUtil(limitedSpec)
-                    .randomAttesterSlashing(singles.get(0).getValidatorIndexRequired())));
+        limitedPool.getAttestationsForBlock(state, new AttestationForkChecker(limitedSpec, state));
 
     assertThat(attestations).hasSize(1);
-    assertThat(attestations.get(0).getAggregationBits().getBitCount()).isEqualTo(4);
+    assertThat(attestations.get(0).getAggregationBits().getBitCount()).isEqualTo(6);
     assertThat(attestations.get(0).getXmssSignatures())
         .containsExactlyInAnyOrderElementsOf(
-            singles.subList(0, 4).stream().map(SingleAttestation::getXmssSignature).toList());
-    assertThat(limitedPool.getAttestationsForBlock(state, new AttestationForkChecker(spec, state)))
-        .hasSize(1)
-        .allMatch(attestation -> attestation.getAggregationBits().getBitCount() == 6);
+            singles.subList(0, 6).stream().map(SingleAttestation::getXmssSignature).toList());
   }
 
   @Test
@@ -268,7 +258,7 @@ class SingleAttestationPoolPqTest {
                 Duration.ofSeconds(6),
                 "test"),
             Bytes4.fromHexString("0x01020304"),
-            new OrbitMeasurement.SignatureLimits(6, 128, 128, XmssConstants.SIGNATURE_SIZE)),
+            new OrbitMeasurement.SignatureLimits(6, 128, 0, XmssConstants.SIGNATURE_SIZE)),
         limitedSpec,
         recordingEvents(records),
         ClMeasurementMetrics.NOOP);
@@ -276,22 +266,19 @@ class SingleAttestationPoolPqTest {
       final OrbitMeasurement.Attempt attempt = OrbitMeasurement.proposalAttempt(state.getSlot());
       attempt.prepared(Bytes32.ZERO, () -> UInt64.ZERO);
 
-      limitedPool.getAttestationsForBlock(
-          state,
-          List.of(
-              new DataStructureUtil(limitedSpec)
-                  .randomAttesterSlashing(singles.get(0).getValidatorIndexRequired())));
+      limitedPool.getAttestationsForBlock(state, new AttestationForkChecker(limitedSpec, state));
       attempt.failed();
 
       @SuppressWarnings("unchecked")
       final Map<String, Object> packing =
           (Map<String, Object>) ((Map<String, Object>) records.getLast().data()).get("packing");
-      assertThat(packing).containsEntry("outcome", "completed").containsEntry("ordinary_limit", 4L);
-      // the budget of four was spent before the fifth single attestation was examined
-      assertThat(counts(packing.get("eligible"))).isEqualTo(4);
+      assertThat(packing).containsEntry("outcome", "completed").containsEntry("ordinary_limit", 6L);
+      // the budget of six was spent before the seventh single attestation was examined
+      assertThat(counts(packing.get("eligible"))).isEqualTo(6);
       assertThat(((Map<?, ?>) packing.get("eligible")).get("scope")).isEqualTo("examined");
-      assertThat(counts(packing.get("selected"))).isEqualTo(4);
-      assertThat(((Map<?, ?>) packing.get("attester_slashing")).get("selected")).isEqualTo(2L);
+      assertThat(counts(packing.get("selected"))).isEqualTo(6);
+      assertThat(((Map<?, ?>) packing.get("attester_slashing")).get("selected"))
+          .isEqualTo(Map.of("missing", "not_applicable"));
       assertThat(packing.get("selection_cut")).isInstanceOf(Map.class);
     } finally {
       OrbitMeasurement.stop();
