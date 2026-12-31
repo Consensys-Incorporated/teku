@@ -285,7 +285,9 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
       final InternalValidationResult result = blockGossipValidator.validate(block, true).join();
 
       GossipTestContext.assertValidationResult(
-          "block " + message.getMessage(), message.getExpected(), result);
+          "block " + message.getMessage(),
+          ctx.getExpectedResultForParent(message.getExpected(), block.getParentRoot()),
+          result);
     }
   }
 

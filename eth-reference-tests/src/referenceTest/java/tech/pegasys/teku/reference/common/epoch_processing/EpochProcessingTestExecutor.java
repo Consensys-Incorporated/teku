@@ -127,9 +127,12 @@ public class EpochProcessingTestExecutor implements TestExecutor {
 
   @Override
   public void runTest(final TestDefinition testDefinition) throws Exception {
-    final SpecVersion genesisSpec = testDefinition.getSpec().getGenesisSpec();
-    final EpochProcessor epochProcessor = genesisSpec.getEpochProcessor();
-    final ValidatorStatusFactory validatorStatusFactory = genesisSpec.getValidatorStatusFactory();
+    // Use the test fork's spec rather than the genesis one, since vectors may pin the test fork's
+    // epoch after genesis
+    final SpecVersion specVersion =
+        testDefinition.getSpec().forMilestone(testDefinition.getMilestone());
+    final EpochProcessor epochProcessor = specVersion.getEpochProcessor();
+    final ValidatorStatusFactory validatorStatusFactory = specVersion.getValidatorStatusFactory();
     final EpochProcessingExecutor processor =
         new EpochProcessingExecutor(epochProcessor, validatorStatusFactory);
 

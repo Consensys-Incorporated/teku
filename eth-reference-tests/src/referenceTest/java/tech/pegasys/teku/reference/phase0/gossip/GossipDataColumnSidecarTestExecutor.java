@@ -183,7 +183,16 @@ public class GossipDataColumnSidecarTestExecutor implements TestExecutor {
           safeJoin(processor.process(dataColumnSidecar, Optional.empty()));
 
       GossipTestContext.assertValidationResult(
-          "data column sidecar " + message.getMessage(), message.getExpected(), result);
+          "data column sidecar " + message.getMessage(),
+          // Sidecars have no block header, and so no parent root, since Gloas
+          dataColumnSidecar
+              .getMaybeSignedBlockHeader()
+              .map(
+                  header ->
+                      ctx.getExpectedResultForParent(
+                          message.getExpected(), header.getMessage().getParentRoot()))
+              .orElse(message.getExpected()),
+          result);
     }
   }
 

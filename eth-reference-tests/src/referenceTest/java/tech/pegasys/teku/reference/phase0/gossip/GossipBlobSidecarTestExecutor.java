@@ -181,7 +181,11 @@ public class GossipBlobSidecarTestExecutor implements TestExecutor {
           safeJoin(processor.process(blobSidecar, Optional.empty()));
 
       GossipTestContext.assertValidationResult(
-          "blob sidecar " + message.getMessage(), message.getExpected(), result);
+          "blob sidecar " + message.getMessage(),
+          ctx.getExpectedResultForParent(
+              message.getExpected(),
+              blobSidecar.getSignedBeaconBlockHeader().getMessage().getParentRoot()),
+          result);
     }
   }
 

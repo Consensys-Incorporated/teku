@@ -22,7 +22,9 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
@@ -67,6 +69,7 @@ final class GossipTestContext {
   final ForkChoice forkChoice;
   final ExecutionLayerChannelStub executionLayer;
   final StubMetricsSystem metricsSystem;
+  private final Set<Bytes32> fixtureBlockRoots;
 
   private GossipTestContext(
       final Spec spec,
@@ -75,7 +78,8 @@ final class GossipTestContext {
       final CombinedChainDataClient combinedChainDataClient,
       final ForkChoice forkChoice,
       final ExecutionLayerChannelStub executionLayer,
-      final StubMetricsSystem metricsSystem) {
+      final StubMetricsSystem metricsSystem,
+      final Set<Bytes32> fixtureBlockRoots) {
     this.spec = spec;
     this.anchorPoint = anchorPoint;
     this.recentChainData = recentChainData;
@@ -83,6 +87,7 @@ final class GossipTestContext {
     this.forkChoice = forkChoice;
     this.executionLayer = executionLayer;
     this.metricsSystem = metricsSystem;
+    this.fixtureBlockRoots = fixtureBlockRoots;
   }
 
   static GossipTestContext create(
@@ -124,7 +129,8 @@ final class GossipTestContext {
         storageSystem.combinedChainDataClient(),
         forkChoice,
         executionLayer,
-        metricsSystem);
+        metricsSystem,
+        anchorBlocks.stream().map(SignedBeaconBlock::getRoot).collect(Collectors.toSet()));
   }
 
   /**
@@ -249,6 +255,18 @@ final class GossipTestContext {
             .orElse(false);
       }
     };
+  }
+
+  /**
+   * Adjusts the expected result of a message for a block whose parent was imported from the fixture
+   * and then pruned, because it conflicts with the finalized checkpoint. The spec keeps such blocks
+   * and rejects the message, whereas Teku no longer knows the parent and so ignores the message.
+   * The fixtures allow for this: see {@code setup_store_with_finalized_fork} in consensus-specs.
+   */
+  String getExpectedResultForParent(final String expected, final Bytes32 parentRoot) {
+    final boolean isParentPruned =
+        fixtureBlockRoots.contains(parentRoot) && !recentChainData.containsBlock(parentRoot);
+    return expected.equals("reject") && isParentPruned ? "ignore" : expected;
   }
 
   static void assertValidationResult(
