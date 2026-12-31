@@ -240,10 +240,10 @@ public class ValidatorOptions {
       paramLabel = "<URL>",
       description =
           "On a PQ network, a file of the network's pregenerated leanXMSS key caches"
-              + " (ethereum-package xmss_cache_url, a URL or a local path), one per account of the"
-              + " keys' mnemonic, from which the keys of ERC-8519 keystores without a cache of their"
-              + " own load instead of being built on their first start. Each key saves its cache"
-              + " locally either way, so later starts are fast without it.",
+              + " (ethereum-package xmss_cache_url, a URL or a local path), one in ERC-8519's format"
+              + " per account of the keys' mnemonic, from which the keys of ERC-8519 keystores without"
+              + " a cache of their own load instead of being built on their first start. Each key"
+              + " saves its cache locally either way, so later starts are fast without it.",
       hidden = true,
       arity = "1")
   private String xmssCacheUrl = null;

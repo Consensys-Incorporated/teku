@@ -30,6 +30,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.AfterAll;
@@ -49,7 +50,9 @@ class PublishedXmssCachesTest {
 
   // Few leaves, so a key is quick to build
   private static final PqKeyRange LEAVES = PqKeyRange.of(0, 2047);
-  private static final int RECORD_SIZE = XmssSigningKey.cacheSize(LEAVES.first(), LEAVES.last());
+  // The ERC-8519 header, then the root of the only bottom tree
+  private static final int RECORD_SIZE = 30;
+  private static final Bytes VERSION_AND_LEVEL = Bytes.of(1, 13);
   // Enough accounts for two blocks of records
   private static final int ACCOUNTS = PublishedXmssCaches.BLOCK_RECORDS + 3;
 
@@ -70,7 +73,7 @@ class PublishedXmssCachesTest {
       try (XmssSigningKey key = Xmss.loadSigningKey(secretKey, LEAVES.first(), LEAVES.last())) {
         SECRET_KEYS.add(secretKey);
         PUBLIC_KEYS.add(key.getPublicKey());
-        caches.add(key.cacheToBytes());
+        caches.add(Bytes.concatenate(VERSION_AND_LEVEL, key.cacheToBytes()));
       }
     }
     records = Bytes.concatenate(caches);
@@ -158,18 +161,34 @@ class PublishedXmssCachesTest {
     // One bottom tree, as the keystore's leaves have, so the record has their size
     final PqKeyRange keystoreLeaves = PqKeyRange.of(0, 1023);
     final PqKeyRange otherLeaves = PqKeyRange.of(0, 511);
-    assertThat(XmssSigningKey.cacheSize(otherLeaves.first(), otherLeaves.last()))
-        .isEqualTo(XmssSigningKey.cacheSize(keystoreLeaves.first(), keystoreLeaves.last()));
+    assertThat(Erc8519CacheFormat.xmss(otherLeaves).size())
+        .isEqualTo(Erc8519CacheFormat.xmss(keystoreLeaves).size());
     final Bytes otherRecord;
     final XmssPublicKey otherPublicKey;
     try (XmssSigningKey key =
         Xmss.loadSigningKey(SECRET_KEYS.get(0), otherLeaves.first(), otherLeaves.last())) {
-      otherRecord = key.cacheToBytes();
+      otherRecord = Bytes.concatenate(VERSION_AND_LEVEL, key.cacheToBytes());
       otherPublicKey = key.getPublicKey();
     }
     final PublishedXmssCaches caches = new PublishedXmssCaches(file(otherRecord).toUri());
 
     assertThat(caches.load(0, SECRET_KEYS.get(0), otherPublicKey, keystoreLeaves)).isEmpty();
+  }
+
+  @Test
+  void refusesRecordsWithoutTheErc8519Header() throws IOException {
+    // The library's caches, as orb-devnet-1 published them
+    final Bytes oldRecords =
+        Bytes.concatenate(
+            IntStream.range(0, ACCOUNTS)
+                .mapToObj(account -> records.slice(account * RECORD_SIZE + 2, RECORD_SIZE - 2))
+                .toArray(Bytes[]::new));
+    final PublishedXmssCaches caches = new PublishedXmssCaches(file(oldRecords).toUri());
+
+    for (int account = 0; account < 2; account++) {
+      assertThat(caches.load(account, SECRET_KEYS.get(account), PUBLIC_KEYS.get(account), LEAVES))
+          .isEmpty();
+    }
   }
 
   @Test

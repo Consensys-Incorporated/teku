@@ -384,10 +384,9 @@ class PqKeyFactoryTest {
   void loadsTheKeysFromTheCachesNextToTheirKeystoreBeforeAnyOther() throws Exception {
     final PublishedKeyFile published = publishKeyAt(0);
     final PublishedXmssCaches caches = spy(new PublishedXmssCaches(published.file().toUri()));
-    // The header of ERC-8519's caches, whose rest is the library's
     Files.write(
         keystoreDir.resolve("keystore.xmsscache"),
-        Bytes.concatenate(Bytes.of(1, 13), published.record()).toArrayUnsafe());
+        Bytes.concatenate(VERSION_AND_LEVEL, published.record()).toArrayUnsafe());
     try (VrfTree tree = PqDerivedKeys.deriveVrfTree(seeds.vrfSeed(), PUBLISHED_RANGES)) {
       Files.write(
           keystoreDir.resolve("keystore.vrfcache"),
@@ -547,6 +546,9 @@ class PqKeyFactoryTest {
             Optional.of(account)));
   }
 
+  // What ERC-8519 puts before the library's leanXMSS cache
+  private static final Bytes VERSION_AND_LEVEL = Bytes.of(1, 13);
+
   private record PublishedKeyFile(Path file, XmssPublicKey publicKey, Bytes record) {}
 
   /** A published caches file with this validator's key at {@code account}, another's before it. */
@@ -555,7 +557,7 @@ class PqKeyFactoryTest {
     for (int i = 0; i < account; i++) {
       try (XmssSigningKey other =
           PqDerivedKeys.buildXmssKey(dataStructureUtil.randomBytes32(), PUBLISHED_RANGES)) {
-        records.add(other.cacheToBytes());
+        records.add(Bytes.concatenate(VERSION_AND_LEVEL, other.cacheToBytes()));
       }
     }
     final XmssPublicKey publicKey;
@@ -564,7 +566,7 @@ class PqKeyFactoryTest {
       publicKey = key.getPublicKey();
       record = key.cacheToBytes();
     }
-    records.add(record);
+    records.add(Bytes.concatenate(VERSION_AND_LEVEL, record));
     final Path file = publishedDir.resolve("keys.xmss");
     Files.write(file, Bytes.concatenate(records).toArrayUnsafe());
     return new PublishedKeyFile(file, publicKey, record);

@@ -13,6 +13,8 @@
 
 package tech.pegasys.teku.validator.client.loader;
 
+import static com.google.common.base.Preconditions.checkArgument;
+
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
@@ -43,10 +45,10 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
 /**
  * A network's pregenerated leanXMSS key caches ({@code --xmss-cache-url}, ethereum-package {@code
  * xmss_cache_url}), which save a node building each key on its first start: over 2^20 leaves that
- * takes about 37 seconds of CPU time a key. The file holds one {@link XmssSigningKey#cacheToBytes()
- * cache} per account of the keys' mnemonic, in account order, all over the same leaves and so of
- * one size (2,568 bytes over 2^20). An ERC-8519 keystore names its account and its leaves, and only
- * that account's record is read.
+ * takes about 37 seconds of CPU time a key. The file holds an ERC-8519 leanXMSS cache ({@link
+ * Erc8519CacheFormat}) per account of the keys' mnemonic, in account order, all over the same
+ * leaves and so of one size (2,570 bytes over 2^20). An ERC-8519 keystore names its account and its
+ * leaves, and only that account's record is read.
  *
  * <p>A record only loads for the seed and public key of its key, and the public key is the
  * keystore's, so the file needn't be trusted: a record of another key, range or format is refused
@@ -105,44 +107,21 @@ class PublishedXmssCaches {
       final XmssSecretKey secretKey,
       final XmssPublicKey publicKey,
       final PqKeyRange leaves) {
-    final Bytes record;
+    final Erc8519CacheFormat format = Erc8519CacheFormat.xmss(leaves);
     try {
-      record = readRecord(account, XmssSigningKey.cacheSize(leaves.first(), leaves.last()));
+      final Bytes cache = format.toLibraryCache(readRecord(account, format.size()));
+      final Optional<XmssSigningKey> key = Xmss.loadSigningKey(secretKey, publicKey, cache);
+      checkArgument(key.isPresent(), "it is not of this key");
+      return key;
     } catch (final IOException | RuntimeException e) {
       logFailure(
-          "Unable to read the pregenerated leanXMSS key cache of account {} (key {}) from {}: {}",
+          "Unable to load the pregenerated leanXMSS key cache of account {} (key {}) from {}: {}",
           account,
           publicKey,
           source,
           e.getMessage());
       return Optional.empty();
     }
-    final Optional<XmssSigningKey> key = Xmss.loadSigningKey(secretKey, publicKey, record);
-    if (key.isEmpty()) {
-      logFailure(
-          "The pregenerated leanXMSS key cache of account {} from {} is not of key {} over the"
-              + " leaves {}",
-          account,
-          source,
-          publicKey,
-          leaves);
-      return Optional.empty();
-    }
-    if (!key.get().getFirstLeafIndex().equals(leaves.first())
-        || !key.get().getLastLeafIndex().equals(leaves.last())) {
-      // The record has our size, so this is a range of as many bottom trees: refuse it
-      logFailure(
-          "The pregenerated leanXMSS key cache of account {} from {} is over the leaves {}:{}, not"
-              + " {}",
-          account,
-          source,
-          key.get().getFirstLeafIndex(),
-          key.get().getLastLeafIndex(),
-          leaves);
-      key.get().close();
-      return Optional.empty();
-    }
-    return key;
   }
 
   // The first failure is a warning, as it may be the configuration's; the rest are debug, as a

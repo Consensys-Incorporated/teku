@@ -238,11 +238,11 @@ class Erc8519ValidatorLoadingTest {
     for (int account = 0; account < 2; account++) {
       try (XmssSigningKey other =
           PqDerivedKeys.buildXmssKey(dataStructureUtil.randomBytes32(), RANGES)) {
-        records.add(other.cacheToBytes());
+        records.add(Bytes.concatenate(Bytes.of(1, 13), other.cacheToBytes()));
       }
     }
     try (XmssSigningKey key = PqDerivedKeys.buildXmssKey(seeds.xmssSeed(), RANGES)) {
-      records.add(key.cacheToBytes());
+      records.add(Bytes.concatenate(Bytes.of(1, 13), key.cacheToBytes()));
     }
     final Path published = publishedDir.resolve("keys.xmss");
     Files.write(published, Bytes.concatenate(records).toArrayUnsafe());
