@@ -92,29 +92,6 @@ public class DataColumnSidecarUtilFulu implements DataColumnSidecarUtil {
   }
 
   /**
-   * Perform slot finalization gossip validation checks. Gossip rule: [IGNORE] The sidecar is from a
-   * slot greater than the latest finalized slot -- i.e. validate that block_header.slot >
-   * compute_start_slot_at_epoch(state.finalized_checkpoint.epoch)
-   *
-   * @param dataColumnSidecar the data column sidecar to validate
-   * @param isSlotFinalized function to check if a slot is finalized
-   * @return validation result, empty if it passes
-   */
-  @Override
-  public Optional<DataColumnSidecarValidationError> performSlotFinalizationValidation(
-      final DataColumnSidecar dataColumnSidecar, final Predicate<UInt64> isSlotFinalized) {
-    final BeaconBlockHeader header =
-        DataColumnSidecarFulu.required(dataColumnSidecar).getSignedBlockHeader().getMessage();
-    if (isSlotFinalized.test(header.getSlot())) {
-      return Optional.of(
-          DataColumnSidecarValidationError.DataUnavailable.format(
-              "DataColumnSidecar slot %s is too old (slot already finalized). Ignoring",
-              header.getSlot()));
-    }
-    return Optional.empty();
-  }
-
-  /**
    * Check if the referenced block has been seen. Gossip rule: [IGNORE] The sidecar's block's parent
    * (defined by block_header.parent_root) has been seen (via gossip or non-gossip sources) (a
    * client MAY queue sidecars for processing once the parent block is retrieved).
