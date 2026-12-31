@@ -33,7 +33,7 @@ ignore list, as for the other forks, each with its reason:
   finalized chain. Teku has already dropped its parent, so it ignores the block
   instead of rejecting it, which the spec allows. The other forks have the same
   entries;
-- one `fast_confirmation` case that needs Izar's changes to the fast
+- three minimal `fast_confirmation` cases that need Izar's changes to the fast
   confirmation rule, which Teku has not implemented. Teku refuses the rule on an
   Izar network.
 
@@ -44,10 +44,8 @@ that grows from 4,096 to 19,456 validators and starts again. The release vectors
 have the spec's fixed core, so `IzarReleaseConfig` gives the mainnet vectors of Izar
 the spec's values back.
 
-orb-devnet-2 follows consensus-specs v1.7.5. Until it is released, `refTestVersion`
-is v1.7.4, whose Izar vectors have other rules and fail. Run local vectors
-generated from the spec's `master` instead. To run vectors with the measurement
-values, let `IzarReleaseConfig.overridesFor` return no values for that run.
+To run vectors with the measurement values, let `IzarReleaseConfig.overridesFor`
+return no values for that run.
 
 ## Local vectors
 
