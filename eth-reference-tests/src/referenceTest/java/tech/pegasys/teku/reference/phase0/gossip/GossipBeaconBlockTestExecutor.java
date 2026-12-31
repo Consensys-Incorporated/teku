@@ -142,6 +142,7 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
                 .describedAs(
                     "Expected setup block %s to import successfully", blockEntry.getBlock())
                 .isTrue();
+            ctx.recordImportedBlock(block);
           }
         }
         // Some fixtures pair a setup block with a SignedExecutionPayloadEnvelope (Gloas ePBS)
@@ -285,7 +286,10 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
       final InternalValidationResult result = blockGossipValidator.validate(block, true).join();
 
       GossipTestContext.assertValidationResult(
-          "block " + message.getMessage(), message.getExpected(), result);
+          "block " + message.getMessage(),
+          ctx.getExpectedResultForParent(
+              message.getExpected(), message.getReason(), block.getParentRoot()),
+          result);
     }
   }
 
@@ -380,6 +384,10 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
 
       @JsonProperty(value = "reason")
       private String reason;
+
+      public String getReason() {
+        return reason;
+      }
 
       public long getCurrentTimeMs() {
         return currentTimeMs;

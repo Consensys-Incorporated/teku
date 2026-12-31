@@ -20,8 +20,10 @@ import static tech.pegasys.teku.reference.TestDataUtils.loadSsz;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
@@ -60,6 +62,9 @@ import tech.pegasys.teku.storage.store.UpdatableStore;
 
 final class GossipTestContext {
 
+  private static final String FINALIZED_CHECKPOINT_NOT_ANCESTOR_REASON =
+      "finalized checkpoint is not an ancestor of";
+
   final Spec spec;
   final AnchorPoint anchorPoint;
   final RecentChainData recentChainData;
@@ -67,6 +72,7 @@ final class GossipTestContext {
   final ForkChoice forkChoice;
   final ExecutionLayerChannelStub executionLayer;
   final StubMetricsSystem metricsSystem;
+  private final Set<Bytes32> importedBlockRoots = new HashSet<>();
 
   private GossipTestContext(
       final Spec spec,
@@ -83,6 +89,7 @@ final class GossipTestContext {
     this.forkChoice = forkChoice;
     this.executionLayer = executionLayer;
     this.metricsSystem = metricsSystem;
+    this.importedBlockRoots.add(anchorPoint.getRoot());
   }
 
   static GossipTestContext create(
@@ -157,7 +164,12 @@ final class GossipTestContext {
       assertThat(importResult.isSuccessful())
           .describedAs("Expected setup block %s to import successfully", block.getRoot())
           .isTrue();
+      recordImportedBlock(block);
     }
+  }
+
+  void recordImportedBlock(final SignedBeaconBlock block) {
+    importedBlockRoots.add(block.getRoot());
   }
 
   static List<SignedBeaconBlock> loadBlocks(
@@ -249,6 +261,24 @@ final class GossipTestContext {
             .orElse(false);
       }
     };
+  }
+
+  /**
+   * Adjusts the expected result of a message for a block whose parent was successfully imported
+   * from the fixture and then pruned, because it conflicts with the finalized checkpoint. The spec
+   * keeps such blocks and rejects the message, whereas Teku no longer knows the parent and so
+   * ignores the message. The fixtures allow for this: see {@code setup_store_with_finalized_fork}
+   * in consensus-specs. A rejection expected for any other reason still applies.
+   */
+  String getExpectedResultForParent(
+      final String expected, final String reason, final Bytes32 parentRoot) {
+    final boolean isFinalizedAncestryRejection =
+        expected.equals("reject")
+            && reason != null
+            && reason.startsWith(FINALIZED_CHECKPOINT_NOT_ANCESTOR_REASON);
+    final boolean isParentPruned =
+        importedBlockRoots.contains(parentRoot) && !recentChainData.containsBlock(parentRoot);
+    return isFinalizedAncestryRejection && isParentPruned ? "ignore" : expected;
   }
 
   static void assertValidationResult(

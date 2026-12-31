@@ -22,12 +22,11 @@ import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTime
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.tuweni.bytes.Bytes32;
 import org.opentest4j.TestAbortedException;
@@ -38,7 +37,6 @@ import tech.pegasys.teku.reference.BlsSetting;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
-import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ProposerPreferences;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBidSchema;
@@ -52,14 +50,10 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.OperationAddedSubscriber;
-import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
 import tech.pegasys.teku.statetransition.execution.ProposerPreferencesManager;
-import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.BlockBroadcastValidator;
-import tech.pegasys.teku.statetransition.validation.BlockGossipValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidGossipValidator;
 import tech.pegasys.teku.statetransition.validation.ExecutionPayloadBidValidator;
-import tech.pegasys.teku.statetransition.validation.ExecutionPayloadGossipValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.statetransition.validation.ProposerPreferencesGossipValidator;
@@ -116,7 +110,10 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
                 .map(BlockEntryAndBlock::block)
                 .toList());
 
-    final Map<Bytes32, BlockImportResult> invalidBlockRoots = new HashMap<>();
+    // Execution block hashes of the revealed payloads that have a gas limit of zero, as most
+    // fixture payloads do. No real payload can have it, and fork choice uses it to mean that the
+    // gas limit is unknown, so can't return it. Any other gas limit has to come from fork choice.
+    final Set<Bytes32> zeroGasLimitPayloadHashes = new HashSet<>();
 
     for (final BlockEntryAndBlock blockEntryAndBlock : blocks) {
       final GossipExecutionPayloadBidMetaData.BlockEntry blockEntry =
@@ -142,28 +139,24 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
           safeJoin(
               ctx.forkChoice.onBlock(
                   block, Optional.empty(), BlockBroadcastValidator.NOOP, ctx.executionLayer));
-      if (blockEntry.isFailed()) {
-        invalidBlockRoots.put(
-            block.getRoot(), BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
-      } else {
+      if (!blockEntry.isFailed()) {
         assertThat(importResult.isSuccessful())
             .describedAs("Expected setup block %s to import successfully", blockEntry.getBlock())
             .isTrue();
       }
-      // blockEntry.getPayload() names the payload already revealed for this block in the setup
-      // store, which is what makes the fork choice node FULL. It is distinct from the gossip level
-      // seen cache below: a fixture that expects the bid's parent payload to be unknown still names
-      // the payload here but ships no envelope file, so the file's presence is what decides.
+      // blockEntry.getPayload() names the verified payload already revealed for this block in the
+      // setup store, which is what makes the fork choice node FULL.
       if (blockEntry.getPayload() != null) {
-        final Path envelopeFile =
-            testDefinition.getTestDirectory().resolve(blockEntry.getPayload() + ".ssz_snappy");
-        if (Files.exists(envelopeFile)) {
-          ctx.applyExecutionPayloadToStore(
-              loadSsz(
-                  testDefinition,
-                  blockEntry.getPayload() + ".ssz_snappy",
-                  envelopeSchema::sszDeserialize));
+        final SignedExecutionPayloadEnvelope signedEnvelope =
+            loadSsz(
+                testDefinition,
+                blockEntry.getPayload() + ".ssz_snappy",
+                envelopeSchema::sszDeserialize);
+        final ExecutionPayload payload = signedEnvelope.getMessage().getPayload();
+        if (payload.getGasLimit().isZero()) {
+          zeroGasLimitPayloadHashes.add(payload.getBlockHash());
         }
+        ctx.applyExecutionPayloadToStore(signedEnvelope);
       }
     }
 
@@ -178,15 +171,6 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
     // for the disparity-boundary tests, where blocks must be imported after their slot starts but
     // messages are validated at a time before that slot starts.
     final UInt64[] validationTimeMs = {UInt64.ZERO};
-
-    // Models the spec's seen.execution_payloads: a gossip level cache of payloads that passed
-    // gossip validation, keyed by execution block hash. It is deliberately not the fork choice
-    // store. These fixtures reuse one beacon block across the whole suite while varying the payload
-    // revealed for it, so a payload can be gossip valid while being inconsistent with the bid that
-    // block committed to -- which full envelope import rightly rejects. Teku's production lookup
-    // reads the revealed payload back out of fork choice, so it is overridden here to consult this
-    // cache instead.
-    final Map<Bytes32, UInt64> seenExecutionPayloadGasLimits = new ConcurrentHashMap<>();
 
     // The fixtures declare a finalized checkpoint that replaying their blocks alone never reaches:
     // the chain only runs to slot 16, so epoch processing can finalize at most epoch 0. is_active_
@@ -208,20 +192,14 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
           }
 
           @Override
-          public Bytes32 computeExecutionPayloadBlockHash(final ExecutionPayloadEnvelope envelope) {
-            // The fixtures carry a zero payload block hash, so Teku's content check (not a spec
-            // rule) must treat the declared hash as matching
-            return envelope.getPayload().getBlockHash();
-          }
-
-          @Override
           public Optional<UInt64> getGasLimitForExecutionPayload(
               final Bytes32 blockRoot, final Bytes32 blockHash) {
-            final Optional<UInt64> seenGasLimit =
-                Optional.ofNullable(seenExecutionPayloadGasLimits.get(blockHash));
-            return seenGasLimit.isPresent()
-                ? seenGasLimit
-                : super.getGasLimitForExecutionPayload(blockRoot, blockHash);
+            return super.getGasLimitForExecutionPayload(blockRoot, blockHash)
+                .or(
+                    () ->
+                        zeroGasLimitPayloadHashes.contains(blockHash)
+                            ? Optional.of(UInt64.ZERO)
+                            : Optional.empty());
           }
 
           @Override
@@ -242,20 +220,6 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
                                     .orElse(parentState)));
           }
         };
-
-    final BlockGossipValidator blockGossipValidator =
-        new BlockGossipValidator(
-            spec,
-            gossipValidationHelper,
-            new ReceivedBlockEventsChannel() {
-              @Override
-              public void onBlockValidated(final SignedBeaconBlock block) {}
-
-              @Override
-              public void onBlockImported(
-                  final SignedBeaconBlock block, final boolean executionOptimistic) {}
-            },
-            AttesterSlashingRejection.ENABLED);
 
     // acceptedPreferences tracks proposer preferences that have been accepted by the validator,
     // so the bid validator can look them up to check bid compatibility.
@@ -295,9 +259,6 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
 
     final ProposerPreferencesGossipValidator preferencesValidator =
         new ProposerPreferencesGossipValidator(spec, gossipValidationHelper, ctx.recentChainData);
-    final ExecutionPayloadGossipValidator envelopeValidator =
-        new ExecutionPayloadGossipValidator(
-            spec, gossipValidationHelper, blockGossipValidator, invalidBlockRoots);
     final ExecutionPayloadBidGossipValidator bidValidator =
         new ExecutionPayloadBidGossipValidator(
             gossipValidationHelper,
@@ -324,15 +285,6 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
           acceptedPreferences
               .computeIfAbsent(preferences.getProposalSlot(), __ -> new ConcurrentHashMap<>())
               .put(preferences.getDependentRoot(), preferences);
-        }
-      } else if (messageName.startsWith("execution_payload_envelope_")) {
-        final SignedExecutionPayloadEnvelope signedEnvelope =
-            loadSsz(testDefinition, messageName + ".ssz_snappy", envelopeSchema::sszDeserialize);
-        result = safeJoin(envelopeValidator.validate(signedEnvelope));
-        if (result.isAccept()) {
-          final ExecutionPayload payload = signedEnvelope.getMessage().getPayload();
-          seenExecutionPayloadGasLimits.put(payload.getBlockHash(), payload.getGasLimit());
-          ctx.applyExecutionPayloadToStore(signedEnvelope);
         }
       } else if (messageName.startsWith("execution_payload_bid_")) {
         final SignedExecutionPayloadBid signedBid =
