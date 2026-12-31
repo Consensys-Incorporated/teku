@@ -33,6 +33,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateSchemaGloas;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.PendingValidatorDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
@@ -48,7 +49,7 @@ class BeaconStateSchemaPqTest {
       BeaconStateSchemaPq.create(
           config, spec.forMilestone(SpecMilestone.IZAR).getSchemaDefinitions().getSchemaRegistry());
 
-  /** The spec's slots, gaps left out: 8-10, 22-23, 28 and 46-47. */
+  /** The spec's slots, gaps left out: 8-10, 22-23, 28, 34 and 46-47. */
   private static final Map<Integer, String> SLOTS = new LinkedHashMap<>();
 
   static {
@@ -82,7 +83,6 @@ class BeaconStateSchemaPqTest {
             "earliest_exit_epoch",
             "consolidation_balance_to_consume",
             "earliest_consolidation_epoch",
-            "pending_deposits",
             "pending_partial_withdrawals",
             "pending_consolidations",
             "proposer_lookahead",
@@ -95,8 +95,9 @@ class BeaconStateSchemaPqTest {
             "payload_expected_withdrawals",
             "ptc_window",
             "attesting_sets",
-            "core_entry_balance");
-    final List<Integer> gaps = List.of(8, 9, 10, 22, 23, 28, 46, 47);
+            "core_entry_balance",
+            "pending_validator_deposits");
+    final List<Integer> gaps = List.of(8, 9, 10, 22, 23, 28, 34, 46, 47);
     int slot = 0;
     for (final String name : names) {
       while (gaps.contains(slot)) {
@@ -108,7 +109,7 @@ class BeaconStateSchemaPqTest {
 
   @Test
   void putsEveryFieldInItsSpecSlot() {
-    assertThat(SLOTS).hasSize(42).containsEntry(49, "core_entry_balance");
+    assertThat(SLOTS).hasSize(42).containsEntry(50, "pending_validator_deposits");
     assertThat(schema.getFieldNames()).containsExactlyElementsOf(SLOTS.values());
     SLOTS.forEach(
         (slot, name) ->
@@ -145,6 +146,14 @@ class BeaconStateSchemaPqTest {
                 List.of(UInt64.ZERO),
                 List.of(UInt64.valueOf(1)),
                 UInt64.valueOf(2));
+    final PendingValidatorDeposit pendingDeposit =
+        new PendingValidatorDeposit(
+            KEY,
+            VRF_ROOT,
+            Eth1Address.ZERO,
+            UInt64.valueOf(64_000_000_000L),
+            UInt64.valueOf(32_000_000_000L),
+            UInt64.valueOf(7));
     final BeaconStatePq state =
         schema
             .createEmpty()
@@ -168,12 +177,14 @@ class BeaconStateSchemaPqTest {
                               UInt64.MAX_VALUE));
                   mutable.getAttestingSets().set(1, attestingSet);
                   mutable.setCoreEntryBalance(UInt64.valueOf(1234));
+                  mutable.getPendingValidatorDeposits().append(pendingDeposit);
                 });
 
     assertThat(state.getSlot()).isEqualTo(UInt64.valueOf(9));
     assertThat(state.getValidators().get(0).getXmssPublicKey()).isEqualTo(KEY);
     assertThat(state.getAttestingSets().get(1)).isEqualTo(attestingSet);
     assertThat(state.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(1234));
+    assertThat(state.getPendingValidatorDeposits()).containsExactly(pendingDeposit);
 
     final BeaconStatePq decoded = (BeaconStatePq) schema.sszDeserialize(state.sszSerialize());
     assertThat(decoded).isEqualTo(state);
@@ -194,6 +205,7 @@ class BeaconStateSchemaPqTest {
         .isInstanceOf(UnsupportedOperationException.class);
     assertThatThrownBy(state::getDepositRequestsStartIndex)
         .isInstanceOf(UnsupportedOperationException.class);
+    assertThatThrownBy(state::getPendingDeposits).isInstanceOf(UnsupportedOperationException.class);
     assertThatThrownBy(state::getCurrentSyncCommittee)
         .isInstanceOf(UnsupportedOperationException.class);
     assertThatThrownBy(state::getNextSyncCommittee)
@@ -206,6 +218,10 @@ class BeaconStateSchemaPqTest {
     assertThatThrownBy(() -> mutable.setEth1Data(new Eth1Data()))
         .isInstanceOf(UnsupportedOperationException.class);
     assertThatThrownBy(() -> mutable.setEth1DataVotes(null))
+        .isInstanceOf(UnsupportedOperationException.class);
+    assertThatThrownBy(mutable::getPendingDeposits)
+        .isInstanceOf(UnsupportedOperationException.class);
+    assertThatThrownBy(() -> mutable.setPendingDeposits(null))
         .isInstanceOf(UnsupportedOperationException.class);
     assertThatThrownBy(() -> mutable.setCurrentSyncCommittee(null))
         .isInstanceOf(UnsupportedOperationException.class);

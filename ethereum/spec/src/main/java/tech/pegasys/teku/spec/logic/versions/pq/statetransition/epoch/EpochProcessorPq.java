@@ -13,17 +13,22 @@
 
 package tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch;
 
+import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
+
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
-import tech.pegasys.teku.spec.constants.WithdrawalPrefixes;
+import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.MutableBeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.PendingValidatorDeposit;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.RewardAndPenaltyDeltas;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.RewardsAndPenaltiesCalculator;
 import tech.pegasys.teku.spec.logic.common.statetransition.epoch.status.TotalBalances;
@@ -34,21 +39,20 @@ import tech.pegasys.teku.spec.logic.versions.gloas.statetransition.epoch.EpochPr
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateMutatorsPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
-import tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
-import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
  * PQ's process_epoch. It extends Gloas's rather than Teku's Heze, whose deposit rule PQ replaces.
  * The attesting sets drive justification, rewards and inactivity through {@link
- * ValidatorStatusFactoryPq}. Deposits name XMSS keys, or BLS keys whose validators exit at once. PQ
- * has no eth1 data votes and no sync committees.
+ * ValidatorStatusFactoryPq}. The deposits are the ones of the EIP-8394 contract. PQ has no eth1
+ * data votes and no sync committees.
  */
 public class EpochProcessorPq extends EpochProcessorGloas {
   private final SpecConfigPq specConfigPq;
   private final MiscHelpersPq miscHelpersPq;
   private final BeaconStateAccessorsPq beaconStateAccessorsPq;
   private final BeaconStateMutatorsPq beaconStateMutatorsPq;
+  private final SchemaDefinitionsPq schemaDefinitionsPq;
   private final AttestingSets attestingSets;
 
   public EpochProcessorPq(
@@ -75,6 +79,7 @@ public class EpochProcessorPq extends EpochProcessorGloas {
     this.miscHelpersPq = miscHelpers;
     this.beaconStateAccessorsPq = beaconStateAccessors;
     this.beaconStateMutatorsPq = beaconStateMutators;
+    this.schemaDefinitionsPq = schemaDefinitions;
     this.attestingSets =
         new AttestingSets(specConfig, miscHelpers, beaconStateAccessors, schemaDefinitions);
   }
@@ -124,53 +129,81 @@ public class EpochProcessorPq extends EpochProcessorGloas {
     attestingSets.processAttestingSetUpdate(MutableBeaconStatePq.required(state));
   }
 
-  /** process_pending_deposits looks a deposit's validator up by compute_deposit_pubkey. */
+  /** process_pending_deposits, whose queue has the deposits of the EIP-8394 contract */
   @Override
-  protected Optional<Integer> getPendingDepositValidatorIndex(
-      final BeaconState state, final PendingDeposit deposit) {
-    return beaconStateAccessorsPq.getValidatorIndex(
-        state,
-        MiscHelpersPq.computeDepositPubkey(
-            deposit.getPublicKeyBytes(), deposit.getWithdrawalCredentials()));
+  public void processPendingDeposits(final MutableBeaconState state) {
+    final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
+    final UInt64 nextEpoch = beaconStateAccessors.getCurrentEpoch(state).plus(UInt64.ONE);
+    final UInt64 availableForProcessing =
+        statePq.getDepositBalanceToConsume().plus(getPendingDepositsChurnLimit(statePq));
+    final UInt64 finalizedSlot =
+        miscHelpers.computeStartSlotAtEpoch(state.getFinalizedCheckpoint().getEpoch());
+    final List<PendingValidatorDeposit> deposits = statePq.getPendingValidatorDeposits().asList();
+    final List<PendingValidatorDeposit> depositsToPostpone = new ArrayList<>();
+    UInt64 processedAmount = UInt64.ZERO;
+    int processedCount = 0;
+    boolean isChurnLimitReached = false;
+
+    for (final PendingValidatorDeposit deposit : deposits) {
+      if (deposit.getSlot().isGreaterThan(finalizedSlot)
+          || processedCount >= specConfigPq.getMaxPendingDepositsPerEpoch()) {
+        break;
+      }
+      final Optional<Validator> maybeValidator =
+          beaconStateAccessorsPq
+              .getValidatorIndex(state, deposit.getPubkey())
+              .map(index -> state.getValidators().get(index));
+      if (maybeValidator
+          .filter(validator -> validator.getWithdrawableEpoch().isLessThan(nextEpoch))
+          .isPresent()) {
+        // The balance never becomes active, so it does not consume churn
+        applyPendingValidatorDeposit(state, deposit);
+      } else if (maybeValidator
+          .filter(validator -> validator.getExitEpoch().isLessThan(FAR_FUTURE_EPOCH))
+          .isPresent()) {
+        // The validator is exiting: wait until it is withdrawable
+        depositsToPostpone.add(deposit);
+      } else {
+        isChurnLimitReached =
+            processedAmount.plus(deposit.getAmount()).isGreaterThan(availableForProcessing);
+        if (isChurnLimitReached) {
+          break;
+        }
+        processedAmount = processedAmount.plus(deposit.getAmount());
+        applyPendingValidatorDeposit(state, deposit);
+      }
+      processedCount++;
+    }
+
+    if (processedCount > 0) {
+      final List<PendingValidatorDeposit> remainingDeposits =
+          new ArrayList<>(deposits.subList(processedCount, deposits.size()));
+      remainingDeposits.addAll(depositsToPostpone);
+      statePq.setPendingValidatorDeposits(
+          schemaDefinitionsPq
+              .getBeaconStateSchemaPq()
+              .getPendingValidatorDepositsSchema()
+              .createFromElements(remainingDeposits));
+    }
+    // Churn accumulates only if its limit has been hit
+    statePq.setDepositBalanceToConsume(
+        isChurnLimitReached ? availableForProcessing.minus(processedAmount) : UInt64.ZERO);
   }
 
-  /**
-   * apply_pending_deposit: a deposit tops up the validator with its key, or adds a validator unless
-   * its credentials are BLS. A new validator with a legacy key exits at once, without consuming
-   * exit churn. The deposit's signature is not checked.
-   */
+  /** PQ's state has no deposits of the contracts from before it. */
   @Override
   public void applyPendingDeposits(final MutableBeaconState state, final PendingDeposit deposit) {
-    final XmssPublicKey pubkey =
-        MiscHelpersPq.computeDepositPubkey(
-            deposit.getPublicKeyBytes(), deposit.getWithdrawalCredentials());
-    final Optional<Integer> validatorIndex =
-        beaconStateAccessorsPq.getValidatorIndex(state, pubkey);
-    if (validatorIndex.isPresent()) {
-      beaconStateMutators.increaseBalance(state, validatorIndex.get(), deposit.getAmount());
-      return;
-    }
-    if (deposit.getWithdrawalCredentials().get(0) == WithdrawalPrefixes.BLS_WITHDRAWAL_BYTE) {
-      return;
-    }
-    final int index = state.getValidators().size();
-    beaconStateMutatorsPq.addValidatorToRegistry(
-        state,
-        pubkey,
-        MiscHelpersPq.computeDepositVrfRoot(deposit),
-        deposit.getWithdrawalCredentials(),
-        deposit.getAmount());
-    if (PredicatesPq.isLegacyPubkey(deposit.getPublicKeyBytes())) {
-      final UInt64 epoch = beaconStateAccessors.getCurrentEpoch(state);
-      state
-          .getValidators()
-          .update(
-              index,
-              validator ->
-                  validator
-                      .withExitEpoch(epoch)
-                      .withWithdrawableEpoch(
-                          epoch.plus(specConfigPq.getMinValidatorWithdrawabilityDelay())));
-    }
+    throw new UnsupportedOperationException(
+        "PQ has no pending deposits with withdrawal credentials");
+  }
+
+  /** apply_pending_deposit: top up the validator with the deposit's key, or create it. */
+  private void applyPendingValidatorDeposit(
+      final MutableBeaconState state, final PendingValidatorDeposit deposit) {
+    beaconStateAccessorsPq
+        .getValidatorIndex(state, deposit.getPubkey())
+        .ifPresentOrElse(
+            index -> beaconStateMutators.increaseBalance(state, index, deposit.getAmount()),
+            () -> beaconStateMutatorsPq.addValidatorToRegistry(state, deposit));
   }
 }

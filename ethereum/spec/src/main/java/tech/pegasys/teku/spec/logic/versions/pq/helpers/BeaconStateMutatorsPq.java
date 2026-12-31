@@ -15,27 +15,25 @@ package tech.pegasys.teku.spec.logic.versions.pq.helpers;
 
 import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
+import static tech.pegasys.teku.spec.constants.PqConstants.BUILDER_INDEX_DEPOSIT_REFUND;
+import static tech.pegasys.teku.spec.constants.WithdrawalPrefixes.BUILDER_WITHDRAWAL_BYTE;
+import static tech.pegasys.teku.spec.constants.WithdrawalPrefixes.COMPOUNDING_WITHDRAWAL_BYTE;
+import static tech.pegasys.teku.spec.constants.WithdrawalPrefixes.ETH1_ADDRESS_WITHDRAWAL_BYTE;
 
-import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
-import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
-import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.ssz.SszMutableList;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszByte;
-import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.MutableBeaconStateElectra;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.MutableBeaconStatePq;
-import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
-import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
-import tech.pegasys.teku.spec.datastructures.type.SszSignature;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.PendingValidatorDeposit;
 import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateMutators;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateMutatorsGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
@@ -86,17 +84,10 @@ public class BeaconStateMutatorsPq extends BeaconStateMutatorsGloas {
 
   /** add_validator_to_registry, keyed by an XMSS key and a VRF root. */
   public void addValidatorToRegistry(
-      final MutableBeaconState state,
-      final XmssPublicKey pubkey,
-      final Bytes vrfRoot,
-      final Bytes32 withdrawalCredentials,
-      final UInt64 amount) {
+      final MutableBeaconState state, final PendingValidatorDeposit deposit) {
     final MutableBeaconStatePq statePq = MutableBeaconStatePq.required(state);
-    statePq
-        .getValidators()
-        .append(
-            miscHelpersPq.getValidatorFromDeposit(pubkey, vrfRoot, withdrawalCredentials, amount));
-    statePq.getBalances().appendElement(amount);
+    statePq.getValidators().append(miscHelpersPq.getValidatorFromDeposit(deposit));
+    statePq.getBalances().appendElement(deposit.getAmount());
     statePq.getPreviousEpochParticipation().append(SszByte.ZERO);
     statePq.getCurrentEpochParticipation().append(SszByte.ZERO);
     statePq.getInactivityScores().append(SszUInt64.ZERO);
@@ -147,20 +138,25 @@ public class BeaconStateMutatorsPq extends BeaconStateMutatorsGloas {
     throw new UnsupportedOperationException("A PQ builder is added with an XMSS key");
   }
 
-  /** A pending deposit with raw key and signature bytes, as PQ's deposits carry them. */
-  public PendingDeposit createPendingDeposit(
-      final Bytes48 pubkey,
-      final Bytes32 withdrawalCredentials,
-      final UInt64 amount,
-      final Bytes signature,
-      final UInt64 slot) {
-    return schemaDefinitionsPq
-        .getPendingDepositSchema()
-        .create(
-            new SszPublicKey(pubkey),
-            SszBytes32.of(withdrawalCredentials),
-            SszUInt64.of(amount),
-            new SszSignature(BLSSignature.fromBytesCompressed(signature)),
-            SszUInt64.of(slot));
+  /**
+   * queue_legacy_deposit_refund: refund a deposit of the contracts from before Izar to the
+   * execution address in {@code withdrawalCredentials}. Other credentials name no address and get
+   * no refund.
+   */
+  public void queueLegacyDepositRefund(
+      final MutableBeaconStatePq state, final Bytes32 withdrawalCredentials, final UInt64 amount) {
+    switch (withdrawalCredentials.get(0)) {
+      case ETH1_ADDRESS_WITHDRAWAL_BYTE, COMPOUNDING_WITHDRAWAL_BYTE, BUILDER_WITHDRAWAL_BYTE ->
+          state
+              .getBuilderPendingWithdrawals()
+              .append(
+                  schemaDefinitionsPq
+                      .getBuilderPendingWithdrawalSchema()
+                      .create(
+                          Eth1Address.fromBytes(withdrawalCredentials.slice(12)),
+                          amount,
+                          BUILDER_INDEX_DEPOSIT_REFUND));
+      default -> {}
+    }
   }
 }

@@ -13,6 +13,8 @@
 
 package tech.pegasys.teku.spec.constants;
 
+import static tech.pegasys.teku.spec.config.SpecConfigGloas.BUILDER_INDEX_FLAG;
+
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
@@ -49,9 +51,12 @@ public class PqConstants {
   // Deposits: a deposit's key field is this prefix and the XMSS key
   public static final Bytes XMSS_DEPOSIT_PREFIX = Bytes.wrap(new byte[8]);
 
-  // Legacy domains
-  public static final Bytes LEGACY_VRF_ROOT_DOMAIN = Bytes.of(0x01);
-  public static final Bytes LEGACY_DEPOSIT_PUBKEY_DOMAIN = Bytes.of(0x02);
+  /**
+   * The builder of the withdrawals that refund deposits of the contracts from before Izar. It has
+   * no registry entry and no balance.
+   */
+  public static final UInt64 BUILDER_INDEX_DEPOSIT_REFUND = BUILDER_INDEX_FLAG.minus(1);
+
   // Validator versions: a validator that registered no XMSS key keeps the version of its
   // withdrawal credentials from before Izar
   public static final int BLS_VALIDATOR_VERSION = 0;

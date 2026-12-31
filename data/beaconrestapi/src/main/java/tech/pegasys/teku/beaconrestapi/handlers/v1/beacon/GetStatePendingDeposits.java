@@ -15,9 +15,11 @@ package tech.pegasys.teku.beaconrestapi.handlers.v1.beacon;
 
 import tech.pegasys.teku.api.ChainDataProvider;
 import tech.pegasys.teku.api.DataProvider;
+import tech.pegasys.teku.api.exceptions.BadRequestException;
 import tech.pegasys.teku.infrastructure.restapi.endpoints.EndpointMetadata;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.spec.SpecMilestone;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.BeaconStateElectra;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionCache;
@@ -46,6 +48,14 @@ public class GetStatePendingDeposits extends AbstractGetStateField<SszList<Pendi
         SchemaDefinitionsElectra.required(
                 schemaDefinitionCache.getSchemaDefinition(SpecMilestone.ELECTRA))
             .getPendingDepositsSchema(),
-        state -> BeaconStateElectra.required(state).getPendingDeposits());
+        GetStatePendingDeposits::getPendingDeposits);
+  }
+
+  private static SszList<PendingDeposit> getPendingDeposits(final BeaconState state) {
+    if (state.toVersionPq().isPresent()) {
+      throw new BadRequestException(
+          "The state was successfully retrieved, but does not contain pending deposits since IZAR.");
+    }
+    return BeaconStateElectra.required(state).getPendingDeposits();
   }
 }

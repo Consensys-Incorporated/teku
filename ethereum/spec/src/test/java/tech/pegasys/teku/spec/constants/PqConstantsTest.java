@@ -33,8 +33,8 @@ class PqConstantsTest {
     assertThat(PqConstants.VRF_TREE_DEPTH).isEqualTo(32);
     assertThat(PqConstants.VRF_LEAF_DOMAIN).isEqualTo(Bytes.fromHexString("0x5652465f4c454146"));
     assertThat(PqConstants.XMSS_DEPOSIT_PREFIX).isEqualTo(Bytes.wrap(new byte[8]));
-    assertThat(PqConstants.LEGACY_VRF_ROOT_DOMAIN).isEqualTo(Bytes.fromHexString("0x01"));
-    assertThat(PqConstants.LEGACY_DEPOSIT_PUBKEY_DOMAIN).isEqualTo(Bytes.fromHexString("0x02"));
+    assertThat(PqConstants.BUILDER_INDEX_DEPOSIT_REFUND)
+        .isEqualTo(UInt64.valueOf(1_099_511_627_775L));
     assertThat(PqConstants.BLS_VALIDATOR_VERSION).isEqualTo(0);
     assertThat(PqConstants.ETH1_VALIDATOR_VERSION).isEqualTo(1);
     assertThat(PqConstants.COMPOUNDING_VALIDATOR_VERSION).isEqualTo(2);

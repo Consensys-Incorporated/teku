@@ -79,6 +79,7 @@ class BeaconStateDiffSupport {
    */
   private static final SszFieldName[] FRONT_SHIFT_FIELDS = {
     BeaconStateFields.PENDING_DEPOSITS,
+    BeaconStateFields.PENDING_VALIDATOR_DEPOSITS,
     BeaconStateFields.PENDING_PARTIAL_WITHDRAWALS,
     BeaconStateFields.PENDING_CONSOLIDATIONS,
     BeaconStateFields.BUILDER_PENDING_WITHDRAWALS,

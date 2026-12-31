@@ -20,6 +20,7 @@ import static tech.pegasys.teku.infrastructure.restapi.MetadataTestUtil.getRespo
 import com.fasterxml.jackson.core.JsonProcessingException;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.api.ChainDataProvider;
+import tech.pegasys.teku.api.exceptions.BadRequestException;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.metadata.ObjectAndMetaData;
@@ -64,6 +65,23 @@ public class GetStatePendingDepositsTest
     return SchemaDefinitionsElectra.required(spec.getGenesisSchemaDefinitions())
         .getPendingDepositsSchema()
         .of(dataStructureUtil.randomPendingDeposit(), dataStructureUtil.randomPendingDeposit());
+  }
+
+  @Test
+  void shouldRejectAnIzarState() throws JsonProcessingException {
+    initialise(SpecMilestone.IZAR);
+    genesis();
+    setHandler(createHandler(chainDataProvider, schemaDefinitionCache));
+    request.setPathParameter("state_id", "head");
+
+    handler.handleRequest(request);
+
+    assertThat(request.getResponseError())
+        .hasValueSatisfying(
+            error ->
+                assertThat(error)
+                    .isInstanceOf(BadRequestException.class)
+                    .hasMessageContaining("does not contain pending deposits"));
   }
 
   @Test

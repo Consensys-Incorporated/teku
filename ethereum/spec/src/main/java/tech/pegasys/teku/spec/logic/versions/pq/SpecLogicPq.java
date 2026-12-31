@@ -40,7 +40,6 @@ import tech.pegasys.teku.spec.logic.versions.gloas.operations.validation.Attesta
 import tech.pegasys.teku.spec.logic.versions.gloas.util.DataColumnSidecarUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ProposerPreferencesUtilGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.util.ValidatorsUtilGloas;
-import tech.pegasys.teku.spec.logic.versions.gloas.withdrawals.WithdrawalsHelpersGloas;
 import tech.pegasys.teku.spec.logic.versions.pq.block.BlockProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.execution.ExecutionPayloadVerifierPq;
 import tech.pegasys.teku.spec.logic.versions.pq.execution.ExecutionRequestsProcessorPq;
@@ -57,6 +56,7 @@ import tech.pegasys.teku.spec.logic.versions.pq.util.BeaconStateUtilPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.BlockProposalUtilPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.ForkChoiceUtilPq;
 import tech.pegasys.teku.spec.logic.versions.pq.weaksubjectivity.WeakSubjectivityCalculatorPq;
+import tech.pegasys.teku.spec.logic.versions.pq.withdrawals.WithdrawalsHelpersPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 
 /**
@@ -85,7 +85,7 @@ public class SpecLogicPq extends AbstractSpecLogic {
       final OperationValidator operationValidator,
       final ValidatorStatusFactoryPq validatorStatusFactory,
       final EpochProcessorPq epochProcessor,
-      final WithdrawalsHelpersGloas withdrawalsHelpers,
+      final WithdrawalsHelpersPq withdrawalsHelpers,
       final ExecutionRequestsProcessorPq executionRequestsProcessor,
       final ExecutionRequestsDataCodec executionRequestsDataCodec,
       final BlockProcessorPq blockProcessor,
@@ -184,9 +184,14 @@ public class SpecLogicPq extends AbstractSpecLogic {
             timeProvider);
     final ExecutionRequestsDataCodec executionRequestsDataCodec =
         new ExecutionRequestsDataCodec(schemaDefinitions.getExecutionRequestsSchema());
-    final WithdrawalsHelpersGloas withdrawalsHelpers =
-        new WithdrawalsHelpersGloas(
-            schemaDefinitions, miscHelpers, config, predicates, beaconStateMutators);
+    final WithdrawalsHelpersPq withdrawalsHelpers =
+        new WithdrawalsHelpersPq(
+            schemaDefinitions,
+            miscHelpers,
+            config,
+            predicates,
+            beaconStateMutators,
+            beaconStateAccessors);
     final ExecutionRequestsProcessorPq executionRequestsProcessor =
         new ExecutionRequestsProcessorPq(
             schemaDefinitions,
@@ -235,7 +240,8 @@ public class SpecLogicPq extends AbstractSpecLogic {
 
     // State upgrade
     final PqStateUpgrade stateUpgrade =
-        new PqStateUpgrade(config, schemaDefinitions, miscHelpers, beaconStateAccessors);
+        new PqStateUpgrade(
+            config, schemaDefinitions, miscHelpers, beaconStateAccessors, beaconStateMutators);
 
     // Data column sidecar util
     final DataColumnSidecarUtil dataColumnSidecarUtil = new DataColumnSidecarUtilGloas(miscHelpers);

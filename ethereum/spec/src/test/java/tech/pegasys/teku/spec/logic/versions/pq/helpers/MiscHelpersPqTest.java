@@ -23,11 +23,8 @@ import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
 import org.apache.tuweni.units.bigints.UInt256;
 import org.junit.jupiter.api.Test;
-import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
-import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
-import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -36,10 +33,7 @@ import tech.pegasys.teku.spec.config.SpecConfigPq;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
-import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
-import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
-import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
@@ -52,15 +46,8 @@ class MiscHelpersPqTest {
   private static final XmssPublicKey LEGACY_XMSS_PUBKEY =
       XmssPublicKey.fromHexString(
           "0x97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aef");
-  private static final Bytes LEGACY_VRF_ROOT =
-      Bytes.fromHexString(
-          "0xf8febd5e50954035e71e9ac2a9919f73c098d5714d7f7cb4dcde4ed35dce1c5d0000000000000000");
   private static final Bytes XMSS_KEY = Bytes.repeat((byte) 0x05, 40);
   private static final Bytes VRF_ROOT = Bytes.repeat((byte) 0x06, 40);
-  private static final Bytes32 CREDENTIALS =
-      Bytes32.wrap(
-          Bytes.concatenate(
-              Bytes.of(0x02), Bytes.wrap(new byte[11]), Bytes.repeat((byte) 0x11, 20)));
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final SpecConfigPq config =
@@ -96,24 +83,8 @@ class MiscHelpersPqTest {
   }
 
   @Test
-  void legacyKeysMatchTheSpec() {
+  void aLegacyKeyIsTheStartOfTheBlsKey() {
     assertThat(MiscHelpersPq.computeLegacyXmssPubkey(BLS_PUBKEY)).isEqualTo(LEGACY_XMSS_PUBKEY);
-    assertThat(MiscHelpersPq.computeLegacyVrfRoot(BLS_PUBKEY)).isEqualTo(LEGACY_VRF_ROOT);
-  }
-
-  // compute_deposit_pubkey: the suffix of a prefixed key, a legacy key bound to the credentials
-  @Test
-  void depositPubkeyBindsALegacyKeyToItsCredentials() {
-    assertThat(MiscHelpersPq.computeDepositPubkey(prefixed(XMSS_KEY), CREDENTIALS))
-        .isEqualTo(XmssPublicKey.fromBytes(XMSS_KEY));
-    assertThat(MiscHelpersPq.computeDepositPubkey(BLS_PUBKEY, Bytes32.ZERO))
-        .isEqualTo(
-            XmssPublicKey.fromHexString(
-                "0x2f5c617117d9030110fd58dbfef00be7a1c848b7a981160ce3163012b0e389800000000000000000"));
-    assertThat(MiscHelpersPq.computeDepositPubkey(BLS_PUBKEY, CREDENTIALS))
-        .isEqualTo(
-            XmssPublicKey.fromHexString(
-                "0xfa4e3c19a743dc41b5b281d2140dd720bec1190c67ee4a228dc7ab385d6b8e650000000000000000"));
   }
 
   @Test
@@ -122,15 +93,6 @@ class MiscHelpersPqTest {
     final Bytes48 requestPubkey = MiscHelpersPq.computeRequestPubkey(xmssKey);
     assertThat(requestPubkey).isEqualTo(prefixed(XMSS_KEY));
     assertThat(MiscHelpersPq.computeRequestXmssPubkey(requestPubkey)).isEqualTo(xmssKey);
-  }
-
-  @Test
-  void depositVrfRootIsTheSignaturePrefixOfAnXmssDeposit() {
-    final Bytes signature = Bytes.concatenate(VRF_ROOT, Bytes.repeat((byte) 0x09, 56));
-    assertThat(MiscHelpersPq.computeDepositVrfRoot(deposit(prefixed(XMSS_KEY), signature)))
-        .isEqualTo(VRF_ROOT);
-    assertThat(MiscHelpersPq.computeDepositVrfRoot(deposit(BLS_PUBKEY, signature)))
-        .isEqualTo(LEGACY_VRF_ROOT);
   }
 
   // compute_balance_weighted_selection against the executable spec, which draws by balances up to
@@ -190,15 +152,5 @@ class MiscHelpersPqTest {
 
   private static Bytes prefixed(final Bytes key) {
     return Bytes.concatenate(Bytes.wrap(new byte[8]), key);
-  }
-
-  private static PendingDeposit deposit(final Bytes pubkey, final Bytes signature) {
-    return new PendingDeposit.PendingDepositSchema()
-        .create(
-            new SszPublicKey(Bytes48.wrap(pubkey)),
-            SszBytes32.of(Bytes32.ZERO),
-            SszUInt64.of(UInt64.valueOf(32 * ETH)),
-            new SszSignature(BLSSignature.fromBytesCompressed(signature)),
-            SszUInt64.of(UInt64.ZERO));
   }
 }

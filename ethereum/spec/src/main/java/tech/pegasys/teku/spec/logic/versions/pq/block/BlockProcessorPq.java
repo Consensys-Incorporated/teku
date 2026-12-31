@@ -138,19 +138,26 @@ public class BlockProcessorPq extends BlockProcessorGloas {
     return requestsPq.getSchema().computePreForkRoot(requestsPq);
   }
 
-  // apply_parent_execution_payload: PQ registrations are no longer processed
+  // apply_parent_execution_payload: deposits of the contracts from before Izar are refunded, the
+  // ones of the EIP-8394 contract are processed, and PQ registrations are not
   @Override
   protected void processParentExecutionRequests(
       final MutableBeaconStateGloas state,
       final ExecutionRequests requests,
       final Supplier<ValidatorExitContext> validatorExitContextSupplier) {
-    executionRequestsProcessorPq.processDepositRequests(state, requests.getDeposits());
+    final ExecutionRequestsPq requestsPq = ExecutionRequestsPq.required(requests);
+    executionRequestsProcessorPq.processDepositRequests(state, requestsPq.getDeposits());
     executionRequestsProcessorPq.processWithdrawalRequests(
-        state, requests.getWithdrawals(), validatorExitContextSupplier);
-    executionRequestsProcessorPq.processConsolidationRequests(state, requests.getConsolidations());
+        state, requestsPq.getWithdrawals(), validatorExitContextSupplier);
+    executionRequestsProcessorPq.processConsolidationRequests(
+        state, requestsPq.getConsolidations());
     executionRequestsProcessorPq.processBuilderDepositRequests(
-        state, requests.getBuilderDeposits());
-    executionRequestsProcessorPq.processBuilderExitRequests(state, requests.getBuilderExits());
+        state, requestsPq.getBuilderDeposits());
+    executionRequestsProcessorPq.processBuilderExitRequests(state, requestsPq.getBuilderExits());
+    executionRequestsProcessorPq.processValidatorDepositRequests(
+        state, requestsPq.getValidatorDeposits());
+    executionRequestsProcessorPq.processBuilderDepositRequestsPq(
+        state, requestsPq.getBuilderDepositsPq());
   }
 
   // process_block

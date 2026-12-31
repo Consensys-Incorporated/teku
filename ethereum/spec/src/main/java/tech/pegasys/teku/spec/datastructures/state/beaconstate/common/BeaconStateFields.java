@@ -103,7 +103,8 @@ public enum BeaconStateFields implements SszFieldName {
   BUILDER_PQ_REGISTRATIONS,
   // PQ fields
   ATTESTING_SETS,
-  CORE_ENTRY_BALANCE;
+  CORE_ENTRY_BALANCE,
+  PENDING_VALIDATOR_DEPOSITS;
 
   private final String sszFieldName;
 

@@ -15,6 +15,7 @@ package tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq;
 
 import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.ATTESTING_SETS;
 import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.CORE_ENTRY_BALANCE;
+import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.PENDING_VALIDATOR_DEPOSITS;
 
 import com.google.common.base.MoreObjects;
 import java.util.List;
@@ -28,11 +29,14 @@ import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.state.SyncCommittee;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.PendingValidatorDeposit;
 
 /**
- * The PQ state. The eth1 fields, the sync committees and {@code deposit_requests_start_index} are
- * gone from it, so their accessors throw rather than read a field that is not there.
+ * The PQ state. The eth1 fields, the sync committees, {@code deposit_requests_start_index} and
+ * {@code pending_deposits} are gone from it, so their accessors throw rather than read a field that
+ * is not there.
  */
 public interface BeaconStatePq extends BeaconStateGloas {
   static BeaconStatePq required(final BeaconState state) {
@@ -84,6 +88,11 @@ public interface BeaconStatePq extends BeaconStateGloas {
     return ((SszUInt64) getAny(index)).get();
   }
 
+  default SszList<PendingValidatorDeposit> getPendingValidatorDeposits() {
+    final int index = getSchema().getFieldIndex(PENDING_VALIDATOR_DEPOSITS);
+    return getAny(index);
+  }
+
   // Removed in PQ: the eth1 fields (EIP-8015)
   @Override
   default Eth1Data getEth1Data() {
@@ -103,6 +112,12 @@ public interface BeaconStatePq extends BeaconStateGloas {
   @Override
   default UInt64 getDepositRequestsStartIndex() {
     throw removedInPq("deposit_requests_start_index");
+  }
+
+  // Removed in PQ: the deposits of the contracts from before it (EIP-8394)
+  @Override
+  default SszList<PendingDeposit> getPendingDeposits() {
+    throw removedInPq("pending_deposits");
   }
 
   // Removed in PQ: the sync committees (EIP-8530)

@@ -76,7 +76,6 @@ public class GenesisStateBuilderPq {
   private final SpecVersion specVersion;
   private final SpecConfigPq config;
   private final SchemaDefinitionsPq schemaDefinitions;
-  private final MiscHelpersPq miscHelpers;
   private final AttestingSets attestingSets;
   private final List<ValidatorPq> validators = new ArrayList<>();
   private final List<UInt64> balances = new ArrayList<>();
@@ -96,11 +95,10 @@ public class GenesisStateBuilderPq {
     this.specVersion = spec.getGenesisSpec();
     this.config = SpecConfigPq.required(specVersion.getConfig());
     this.schemaDefinitions = SchemaDefinitionsPq.required(specVersion.getSchemaDefinitions());
-    this.miscHelpers = MiscHelpersPq.required(specVersion.miscHelpers());
     this.attestingSets =
         new AttestingSets(
             config,
-            miscHelpers,
+            MiscHelpersPq.required(specVersion.miscHelpers()),
             BeaconStateAccessorsPq.required(specVersion.beaconStateAccessors()),
             schemaDefinitions);
     this.fork = spec.getForkSchedule().getGenesisFork();
@@ -169,9 +167,9 @@ public class GenesisStateBuilderPq {
   }
 
   /**
-   * A validator as get_validator_from_deposit makes it from {@code withdrawalCredentials}. BLS
-   * credentials, of which Izar makes no validator, give no execution address and a
-   * MIN_ACTIVATION_BALANCE threshold, as in eth-beacon-genesis.
+   * A validator with the execution address in {@code withdrawalCredentials} and the largest maximum
+   * effective balance. BLS credentials give no execution address and a MIN_ACTIVATION_BALANCE
+   * maximum, as in eth-beacon-genesis.
    */
   public GenesisStateBuilderPq addValidatorWithCredentials(
       final XmssPublicKey pubkey,
@@ -182,13 +180,11 @@ public class GenesisStateBuilderPq {
       return addValidator(
           pubkey, vrfRoot, Eth1Address.ZERO, config.getMinActivationBalance(), balance);
     }
-    final ValidatorPq fromDeposit =
-        miscHelpers.getValidatorFromDeposit(pubkey, vrfRoot, withdrawalCredentials, balance);
     return addValidator(
         pubkey,
         vrfRoot,
-        fromDeposit.getExecutionAddress(),
-        fromDeposit.getMaxEffectiveBalance(),
+        Eth1Address.fromBytes(withdrawalCredentials.slice(12)),
+        config.getMaxEffectiveBalanceIzar(),
         balance);
   }
 

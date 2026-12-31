@@ -15,6 +15,7 @@ package tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq;
 
 import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.ATTESTING_SETS;
 import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.CORE_ENTRY_BALANCE;
+import static tech.pegasys.teku.spec.datastructures.state.beaconstate.common.BeaconStateFields.PENDING_VALIDATOR_DEPOSITS;
 import static tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq.removedInPq;
 
 import java.util.Optional;
@@ -28,7 +29,9 @@ import tech.pegasys.teku.spec.datastructures.blocks.Eth1Data;
 import tech.pegasys.teku.spec.datastructures.state.SyncCommittee;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
+import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.PendingValidatorDeposit;
 
 public interface MutableBeaconStatePq extends MutableBeaconStateGloas, BeaconStatePq {
   static MutableBeaconStatePq required(final MutableBeaconState state) {
@@ -64,6 +67,18 @@ public interface MutableBeaconStatePq extends MutableBeaconStateGloas, BeaconSta
     set(index, SszUInt64.of(coreEntryBalance));
   }
 
+  @Override
+  default SszMutableList<PendingValidatorDeposit> getPendingValidatorDeposits() {
+    final int index = getSchema().getFieldIndex(PENDING_VALIDATOR_DEPOSITS);
+    return getAnyByRef(index);
+  }
+
+  default void setPendingValidatorDeposits(
+      final SszList<PendingValidatorDeposit> pendingValidatorDeposits) {
+    final int index = getSchema().getFieldIndex(PENDING_VALIDATOR_DEPOSITS);
+    set(index, pendingValidatorDeposits);
+  }
+
   // Removed in PQ: the eth1 fields (EIP-8015)
   @Override
   default void setEth1Data(final Eth1Data eth1Data) {
@@ -88,6 +103,17 @@ public interface MutableBeaconStatePq extends MutableBeaconStateGloas, BeaconSta
   @Override
   default void setDepositRequestsStartIndex(final UInt64 depositRequestsStartIndex) {
     throw removedInPq("deposit_requests_start_index");
+  }
+
+  // Removed in PQ: the deposits of the contracts from before it (EIP-8394)
+  @Override
+  default SszMutableList<PendingDeposit> getPendingDeposits() {
+    throw removedInPq("pending_deposits");
+  }
+
+  @Override
+  default void setPendingDeposits(final SszList<PendingDeposit> pendingDeposits) {
+    throw removedInPq("pending_deposits");
   }
 
   // Removed in PQ: the sync committees (EIP-8530)

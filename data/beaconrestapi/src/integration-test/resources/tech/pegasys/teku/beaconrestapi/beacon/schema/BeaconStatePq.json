@@ -1,7 +1,7 @@
 {
   "title" : "BeaconStatePq",
   "type" : "object",
-  "required" : [ "genesis_time", "genesis_validators_root", "slot", "fork", "latest_block_header", "block_roots", "state_roots", "historical_roots", "validators", "balances", "randao_mixes", "slashings", "previous_epoch_participation", "current_epoch_participation", "justification_bits", "previous_justified_checkpoint", "current_justified_checkpoint", "finalized_checkpoint", "inactivity_scores", "latest_block_hash", "next_withdrawal_index", "next_withdrawal_validator_index", "historical_summaries", "deposit_balance_to_consume", "exit_balance_to_consume", "earliest_exit_epoch", "consolidation_balance_to_consume", "earliest_consolidation_epoch", "pending_deposits", "pending_partial_withdrawals", "pending_consolidations", "proposer_lookahead", "builders", "next_withdrawal_builder_index", "execution_payload_availability", "builder_pending_payments", "builder_pending_withdrawals", "latest_execution_payload_bid", "payload_expected_withdrawals", "ptc_window", "attesting_sets", "core_entry_balance" ],
+  "required" : [ "genesis_time", "genesis_validators_root", "slot", "fork", "latest_block_header", "block_roots", "state_roots", "historical_roots", "validators", "balances", "randao_mixes", "slashings", "previous_epoch_participation", "current_epoch_participation", "justification_bits", "previous_justified_checkpoint", "current_justified_checkpoint", "finalized_checkpoint", "inactivity_scores", "latest_block_hash", "next_withdrawal_index", "next_withdrawal_validator_index", "historical_summaries", "deposit_balance_to_consume", "exit_balance_to_consume", "earliest_exit_epoch", "consolidation_balance_to_consume", "earliest_consolidation_epoch", "pending_partial_withdrawals", "pending_consolidations", "proposer_lookahead", "builders", "next_withdrawal_builder_index", "execution_payload_availability", "builder_pending_payments", "builder_pending_withdrawals", "latest_execution_payload_bid", "payload_expected_withdrawals", "ptc_window", "attesting_sets", "core_entry_balance", "pending_validator_deposits" ],
   "properties" : {
     "genesis_time" : {
       "type" : "string",
@@ -183,12 +183,6 @@
       "example" : "1",
       "format" : "uint64"
     },
-    "pending_deposits" : {
-      "type" : "array",
-      "items" : {
-        "$ref" : "#/components/schemas/PendingDeposit"
-      }
-    },
     "pending_partial_withdrawals" : {
       "type" : "array",
       "items" : {
@@ -272,6 +266,12 @@
       "description" : "unsigned 64 bit integer",
       "example" : "1",
       "format" : "uint64"
+    },
+    "pending_validator_deposits" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/components/schemas/PendingValidatorDeposit"
+      }
     }
   }
 }

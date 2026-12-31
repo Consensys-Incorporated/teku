@@ -36,6 +36,7 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.Beaco
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStateSchemaPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.PendingValidatorDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.xmss.XmssPublicKey;
@@ -71,33 +72,38 @@ class BeaconStateMutatorsPqTest {
         .isInstanceOf(UnsupportedOperationException.class);
   }
 
-  // get_validator_from_deposit: bytes 1 and 2 of the credentials ask for a sweep threshold, which
-  // caps the effective balance; one out of range is MAX_EFFECTIVE_BALANCE_IZAR
+  // get_validator_from_deposit: the requested maximum caps the effective balance. It is rounded
+  // down to an increment, and one out of range is MAX_EFFECTIVE_BALANCE_IZAR
   @Test
-  void aNewValidatorTakesTheSweepThresholdOfItsCredentials() {
-    final ValidatorPq requested =
-        miscHelpers.getValidatorFromDeposit(
-            key(0),
-            VRF_ROOT,
-            PredicatesPqTest.credentials((byte) 0x02, 4096),
-            UInt64.valueOf(5000 * ETH));
-    assertThat(requested.getMaxEffectiveBalance()).isEqualTo(UInt64.valueOf(4096 * ETH));
-    assertThat(requested.getEffectiveBalance()).isEqualTo(UInt64.valueOf(4096 * ETH));
-    assertThat(requested.getExecutionAddress())
-        .isEqualTo(
-            Eth1Address.fromBytes(PredicatesPqTest.credentials((byte) 0x02, 4096).slice(12)));
-    assertThat(requested.getVersion()).isEqualTo(PQ_VALIDATOR_VERSION);
-    for (final int outOfRange : List.of(0, 31, 8193)) {
+  void aNewValidatorTakesTheMaximumOfItsDeposit() {
+    for (final long requestedGwei : List.of(4096 * ETH, 4096 * ETH + 1, 4097 * ETH - 1)) {
+      final ValidatorPq requested =
+          miscHelpers.getValidatorFromDeposit(deposit(0, requestedGwei, 5000 * ETH));
+      assertThat(requested.getMaxEffectiveBalance()).isEqualTo(UInt64.valueOf(4096 * ETH));
+      assertThat(requested.getEffectiveBalance()).isEqualTo(UInt64.valueOf(4096 * ETH));
+      assertThat(requested.getXmssPublicKey()).isEqualTo(key(0));
+      assertThat(requested.getVrfRoot()).isEqualTo(VRF_ROOT);
+      assertThat(requested.getExecutionAddress()).isEqualTo(ADDRESS);
+      assertThat(requested.getVersion()).isEqualTo(PQ_VALIDATOR_VERSION);
+    }
+    for (final long outOfRangeGwei : List.of(0L, 32 * ETH - 1, 8192 * ETH + 1)) {
       final ValidatorPq defaulted =
-          miscHelpers.getValidatorFromDeposit(
-              key(0),
-              VRF_ROOT,
-              PredicatesPqTest.credentials((byte) 0x01, outOfRange),
-              UInt64.valueOf(5000 * ETH));
+          miscHelpers.getValidatorFromDeposit(deposit(0, outOfRangeGwei, 5000 * ETH + 1));
       assertThat(defaulted.getMaxEffectiveBalance()).isEqualTo(config.getMaxEffectiveBalanceIzar());
       assertThat(defaulted.getEffectiveBalance()).isEqualTo(UInt64.valueOf(5000 * ETH));
       assertThat(defaulted.getActivationEligibilityEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
     }
+  }
+
+  private static PendingValidatorDeposit deposit(
+      final int keyIndex, final long maxEffectiveBalance, final long amount) {
+    return new PendingValidatorDeposit(
+        key(keyIndex),
+        VRF_ROOT,
+        ADDRESS,
+        UInt64.valueOf(maxEffectiveBalance),
+        UInt64.valueOf(amount),
+        UInt64.ZERO);
   }
 
   @Test
@@ -105,15 +111,12 @@ class BeaconStateMutatorsPqTest {
     final BeaconStatePq state =
         stateWithValidator(UInt64.valueOf(32 * ETH), UInt64.valueOf(32 * ETH))
             .updatedPq(
-                mutable ->
-                    mutators.addValidatorToRegistry(
-                        mutable, key(1), VRF_ROOT, credentials(1), UInt64.valueOf(33 * ETH)));
+                mutable -> mutators.addValidatorToRegistry(mutable, deposit(1, 0, 33 * ETH)));
 
     assertThat(state.getValidators()).hasSize(2);
     final Validator added = state.getValidators().get(1);
     assertThat(added.getXmssPublicKey()).isEqualTo(key(1));
     assertThat(added.getVrfRoot()).isEqualTo(VRF_ROOT);
-    // The credentials ask for a 1 ETH threshold, out of range: the whole 33 ETH counts
     assertThat(added.getEffectiveBalance()).isEqualTo(UInt64.valueOf(33 * ETH));
     assertThat(state.getBalances().getElement(1)).isEqualTo(UInt64.valueOf(33 * ETH));
     assertThat(state.getPreviousEpochParticipation()).hasSize(2);
@@ -185,7 +188,7 @@ class BeaconStateMutatorsPqTest {
                           0,
                           key(0),
                           VRF_ROOT,
-                          Eth1Address.fromBytes(credentials(0).slice(12)),
+                          Eth1Address.ZERO,
                           UInt64.valueOf(32_000_000_000L),
                           effectiveBalance,
                           false,
@@ -198,10 +201,6 @@ class BeaconStateMutatorsPqTest {
               mutable.getCurrentEpochParticipation().append(SszByte.ZERO);
               mutable.getInactivityScores().append(SszUInt64.ZERO);
             });
-  }
-
-  private static Bytes32 credentials(final int index) {
-    return PredicatesPqTest.credentials((byte) 0x02, index);
   }
 
   private static XmssPublicKey key(final int index) {

@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import tech.pegasys.teku.infrastructure.ssz.schema.SszListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchemas;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszProgressiveListSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
@@ -38,26 +39,29 @@ import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.Be
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.PayloadTimelinessCommitteeWindowSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSetsSchema;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.PendingValidatorDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.schemas.registry.SchemaRegistry;
 
 /**
- * Izar's {@code BeaconState}: a progressive container 50 slots wide. It drops the eth1 fields
+ * Izar's {@code BeaconState}: a progressive container 51 slots wide. It drops the eth1 fields
  * (slots 8-10, EIP-8015), the sync committees (22-23, EIP-8390), {@code
- * deposit_requests_start_index} (28, EIP-8015) and Heze's PQ registrations (46-47), keeps every
- * other Gloas field in its slot, swaps in the XMSS-keyed validator and builder, sizes the PTC
- * window with {@code PTC_SIZE_IZAR}, and adds the attesting sets (48) and {@code
- * core_entry_balance} (49).
+ * deposit_requests_start_index} (28, EIP-8015), {@code pending_deposits} (34, EIP-8394) and Heze's
+ * PQ registrations (46-47), keeps every other Gloas field in its slot, swaps in the XMSS-keyed
+ * validator and builder, sizes the PTC window with {@code PTC_SIZE_IZAR}, and adds the attesting
+ * sets (48), {@code core_entry_balance} (49) and the deposits of the EIP-8394 contract, {@code
+ * pending_validator_deposits} (50).
  *
  * <p>It extends the Gloas schema so the Gloas helpers that look up a list schema keep working.
  */
 public class BeaconStateSchemaPq extends BeaconStateSchemaGloas {
 
-  public static final int WIDTH = 50;
-  public static final Set<Integer> GAPS = Set.of(8, 9, 10, 22, 23, 28, 46, 47);
+  public static final int WIDTH = 51;
+  public static final Set<Integer> GAPS = Set.of(8, 9, 10, 22, 23, 28, 34, 46, 47);
 
   public static final int ATTESTING_SETS_FIELD_INDEX = 48;
   public static final int CORE_ENTRY_BALANCE_FIELD_INDEX = 49;
+  public static final int PENDING_VALIDATOR_DEPOSITS_FIELD_INDEX = 50;
 
   private static final Set<String> REMOVED_FIELD_NAMES =
       Stream.of(
@@ -66,7 +70,8 @@ public class BeaconStateSchemaPq extends BeaconStateSchemaGloas {
               BeaconStateFields.ETH1_DEPOSIT_INDEX,
               BeaconStateFields.CURRENT_SYNC_COMMITTEE,
               BeaconStateFields.NEXT_SYNC_COMMITTEE,
-              BeaconStateFields.DEPOSIT_REQUESTS_START_INDEX)
+              BeaconStateFields.DEPOSIT_REQUESTS_START_INDEX,
+              BeaconStateFields.PENDING_DEPOSITS)
           .map(BeaconStateFields::getSszFieldName)
           .collect(Collectors.toSet());
 
@@ -118,7 +123,11 @@ public class BeaconStateSchemaPq extends BeaconStateSchemaGloas {
             new SszField(
                 CORE_ENTRY_BALANCE_FIELD_INDEX,
                 BeaconStateFields.CORE_ENTRY_BALANCE,
-                () -> SszPrimitiveSchemas.UINT64_SCHEMA));
+                () -> SszPrimitiveSchemas.UINT64_SCHEMA),
+            new SszField(
+                PENDING_VALIDATOR_DEPOSITS_FIELD_INDEX,
+                BeaconStateFields.PENDING_VALIDATOR_DEPOSITS,
+                () -> SszProgressiveListSchema.create(PendingValidatorDeposit.SSZ_SCHEMA)));
 
     return Stream.concat(keptFields, newFields)
         .sorted(Comparator.comparingInt(SszField::getIndex))
@@ -127,6 +136,12 @@ public class BeaconStateSchemaPq extends BeaconStateSchemaGloas {
 
   public AttestingSetsSchema getAttestingSetsSchema() {
     return (AttestingSetsSchema) getChildSchema(getFieldIndex(BeaconStateFields.ATTESTING_SETS));
+  }
+
+  @SuppressWarnings("unchecked")
+  public SszListSchema<PendingValidatorDeposit, ?> getPendingValidatorDepositsSchema() {
+    return (SszListSchema<PendingValidatorDeposit, ?>)
+        getChildSchema(getFieldIndex(BeaconStateFields.PENDING_VALIDATOR_DEPOSITS));
   }
 
   @Override

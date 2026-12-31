@@ -271,6 +271,7 @@ import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingParti
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPendingPayment;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPendingWithdrawal;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.PendingValidatorDeposit;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
 import tech.pegasys.teku.spec.datastructures.type.SszKZGProof;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
@@ -3663,6 +3664,16 @@ public final class DataStructureUtil {
 
   public BuilderDepositRequestPq randomBuilderDepositRequestPq() {
     return new BuilderDepositRequestPq(randomXmssPublicKey(), randomEth1Address(), randomUInt64());
+  }
+
+  public PendingValidatorDeposit randomPendingValidatorDeposit() {
+    return new PendingValidatorDeposit(
+        randomXmssPublicKey(),
+        randomVrfRoot(),
+        randomEth1Address(),
+        randomUInt64(),
+        randomUInt64(),
+        randomSlot());
   }
 
   public ValidatorPqRegistrationRequest randomValidatorPqRegistrationRequest() {

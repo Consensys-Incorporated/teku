@@ -16,10 +16,10 @@ package tech.pegasys.teku.spec.logic.versions.pq.forktransition;
 import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.constants.PqConstants.BLS_VALIDATOR_VERSION;
+import static tech.pegasys.teku.spec.constants.PqConstants.BUILDER_INDEX_DEPOSIT_REFUND;
 import static tech.pegasys.teku.spec.constants.PqConstants.COMPOUNDING_VALIDATOR_VERSION;
 import static tech.pegasys.teku.spec.constants.PqConstants.ETH1_VALIDATOR_VERSION;
 import static tech.pegasys.teku.spec.constants.PqConstants.PQ_VALIDATOR_VERSION;
-import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_DEPOSIT_PREFIX;
 
 import java.util.Arrays;
 import java.util.List;
@@ -49,6 +49,7 @@ import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingConso
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingPartialWithdrawal;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderGloas;
+import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderPendingWithdrawal;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
@@ -180,34 +181,48 @@ class PqStateUpgradeTest {
   }
 
   @Test
-  void pendingDepositsNameTheXmssKeyOfTheirValidator() {
-    final Bytes48 newLegacyKey =
+  void pendingDepositsAreRefundedAfterThePendingBuilderWithdrawals() {
+    final BuilderPendingWithdrawal builderWithdrawal =
+        hezeSchemas
+            .getBuilderPendingWithdrawalSchema()
+            .create(executionAddress(9), ETH.times(5), UInt64.ZERO);
+    final Bytes48 newKey =
         new MockStartValidatorKeyPairFactory()
             .generateKeyPairs(VALIDATOR_COUNT, VALIDATOR_COUNT + 1)
             .getFirst()
             .getPublicKey()
             .toBytesCompressed();
-    final Bytes48 xmssKey =
-        Bytes48.wrap(Bytes.concatenate(XMSS_DEPOSIT_PREFIX, xmssPubkey(15).toBytes()));
     final BeaconStatePq post =
         upgrade(
             state -> {
               for (int index = 0; index < VALIDATOR_COUNT; index++) {
                 register(state, index, index, 0, UInt64.ZERO);
               }
+              // Validator 3 has BLS credentials, and so no execution address
+              state.getValidators().update(3, v -> v.withWithdrawalCredentials(Bytes32.ZERO));
+              state.setDepositBalanceToConsume(ETH);
+              state.getBuilderPendingWithdrawals().append(builderWithdrawal);
               state
                   .getPendingDeposits()
                   .appendAll(
                       List.of(
-                          pendingDeposit(KEYS.get(2).getPublicKey().toBytesCompressed()),
-                          pendingDeposit(newLegacyKey),
-                          pendingDeposit(xmssKey)));
+                          // A top-up goes to the validator's address, not the deposit's
+                          pendingDeposit(pubkey(2), compoundingCredentials(7), ETH.times(1)),
+                          // unless the validator has none
+                          pendingDeposit(pubkey(3), compoundingCredentials(7), ETH.times(2)),
+                          pendingDeposit(newKey, compoundingCredentials(8), ETH.times(3)),
+                          // No address at all: not refunded
+                          pendingDeposit(newKey, Bytes32.ZERO, ETH.times(4))));
             });
 
-    assertThat(post.getPendingDeposits().stream().map(PendingDeposit::getPublicKeyBytes))
+    assertThat(post.getBuilderPendingWithdrawals())
         .containsExactly(
-            Bytes48.wrap(Bytes.concatenate(XMSS_DEPOSIT_PREFIX, xmssPubkey(2).toBytes())),
-            newLegacyKey);
+            builderWithdrawal,
+            refund(executionAddress(2), ETH.times(1)),
+            refund(executionAddress(7), ETH.times(2)),
+            refund(executionAddress(8), ETH.times(3)));
+    assertThat(post.getPendingValidatorDeposits()).isEmpty();
+    assertThat(post.getDepositBalanceToConsume()).isEqualTo(UInt64.ZERO);
   }
 
   @Test
@@ -432,17 +447,28 @@ class PqStateUpgradeTest {
             SszUInt64.of(UInt64.valueOf(100)));
   }
 
+  private BuilderPendingWithdrawal refund(final Eth1Address address, final UInt64 amount) {
+    return hezeSchemas
+        .getBuilderPendingWithdrawalSchema()
+        .create(address, amount, BUILDER_INDEX_DEPOSIT_REFUND);
+  }
+
   private static int version(final Validator validator) {
     return ((ValidatorPq) validator).getVersion();
   }
 
-  private PendingDeposit pendingDeposit(final Bytes48 pubkey) {
+  private static Bytes48 pubkey(final int index) {
+    return KEYS.get(index).getPublicKey().toBytesCompressed();
+  }
+
+  private PendingDeposit pendingDeposit(
+      final Bytes48 pubkey, final Bytes32 withdrawalCredentials, final UInt64 amount) {
     return hezeSchemas
         .getPendingDepositSchema()
         .create(
             new SszPublicKey(pubkey),
-            SszBytes32.of(compoundingCredentials(0)),
-            SszUInt64.of(ETH),
+            SszBytes32.of(withdrawalCredentials),
+            SszUInt64.of(amount),
             new SszSignature(BLSSignature.empty()),
             SszUInt64.of(UInt64.ZERO));
   }

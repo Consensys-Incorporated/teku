@@ -39,7 +39,7 @@ import tech.pegasys.teku.xmss.Xmss;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
- * Known answers from create_genesis_state of consensus-specs v1.7.3 with its test XMSS keys ({@link
+ * Known answers from create_genesis_state of consensus-specs v1.7.5 with its test XMSS keys ({@link
  * PqTestKeys}): minimal Izar, 64 validators of MIN_ACTIVATION_BALANCE and 8 builders.
  */
 class GenesisStateBuilderPqTest {
@@ -56,7 +56,7 @@ class GenesisStateBuilderPqTest {
     assertThat(genesis.hashTreeRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x2ac1279561c663f07fc853c8638919902e637e11673d7558cc76008c0a18fe76"));
+                "0x58246acfce53a27e471df329b513ba3de05c986c3032ff15faccefb996f4762d"));
   }
 
   @Test

@@ -70,7 +70,7 @@ public class WithdrawalsHelpersGloas extends WithdrawalsHelpersElectra {
     UInt64 withdrawalIndex = getNextWithdrawalIndex(state, withdrawals);
     int processedBuilderWithdrawalsCount = 0;
 
-    final int withdrawalsLimit = specConfig.getMaxWithdrawalsPerPayload() - 1;
+    final int withdrawalsLimit = getBuilderWithdrawalsLimit();
 
     Preconditions.checkArgument(withdrawals.size() <= withdrawalsLimit);
 
@@ -94,6 +94,13 @@ public class WithdrawalsHelpersGloas extends WithdrawalsHelpersElectra {
     }
 
     return processedBuilderWithdrawalsCount;
+  }
+
+  /**
+   * The number of withdrawals in a payload from which on no pending builder withdrawal is added.
+   */
+  protected int getBuilderWithdrawalsLimit() {
+    return specConfig.getMaxWithdrawalsPerPayload() - 1;
   }
 
   @Override
@@ -122,17 +129,17 @@ public class WithdrawalsHelpersGloas extends WithdrawalsHelpersElectra {
         break;
       }
       final Builder builder = builders.get(builderIndex.intValue());
-      final UInt64 balance =
-          getBuilderBalanceAfterWithdrawals(stateGloas, builderIndex, withdrawals);
-      if (builder.getWithdrawableEpoch().isLessThanOrEqualTo(epoch)
-          && balance.isGreaterThan(UInt64.ZERO)) {
-        withdrawals.add(
-            withdrawalSchema.create(
-                withdrawalIndex,
-                miscHelpersGloas.convertBuilderIndexToValidatorIndex(builderIndex),
-                builder.getExecutionAddress(),
-                balance));
-        withdrawalIndex = withdrawalIndex.increment();
+      if (builder.getWithdrawableEpoch().isLessThanOrEqualTo(epoch)) {
+        final UInt64 balance = getBuilderSweepBalance(stateGloas, builderIndex, withdrawals);
+        if (balance.isGreaterThan(UInt64.ZERO)) {
+          withdrawals.add(
+              withdrawalSchema.create(
+                  withdrawalIndex,
+                  miscHelpersGloas.convertBuilderIndexToValidatorIndex(builderIndex),
+                  builder.getExecutionAddress(),
+                  balance));
+          withdrawalIndex = withdrawalIndex.increment();
+        }
       }
 
       builderIndex = builderIndex.plus(1).mod(buildersCount);
@@ -142,8 +149,8 @@ public class WithdrawalsHelpersGloas extends WithdrawalsHelpersElectra {
     return processedBuildersSweepCount;
   }
 
-  // get_builder_balance_after_withdrawals
-  private UInt64 getBuilderBalanceAfterWithdrawals(
+  /** The balance the sweep withdraws: get_builder_balance_after_withdrawals. */
+  protected UInt64 getBuilderSweepBalance(
       final BeaconStateGloas state, final UInt64 builderIndex, final List<Withdrawal> withdrawals) {
     final UInt64 validatorIndex =
         miscHelpersGloas.convertBuilderIndexToValidatorIndex(builderIndex);

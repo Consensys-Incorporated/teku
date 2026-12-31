@@ -97,9 +97,9 @@ class EpochProcessorPqTest {
   @Test
   void statesMatchTheSpecs() {
     assertThat(normal.hashTreeRoot())
-        .isEqualTo(root("0x9cc90e0abb463c2158cb7a74aae146a9d30653cc190943dbb68e662748fc565b"));
+        .isEqualTo(root("0x76e1246f2c37729d5b51c4f9edfe90d3cbd0aa453861afd71512fa7a6d013d43"));
     assertThat(leak.hashTreeRoot())
-        .isEqualTo(root("0x4e12f3a3824a37f2d73060ac79aefdf51e7420149624452cc62608aa3c6712e8"));
+        .isEqualTo(root("0xee142c6d7df45e3c8266615d397a62c564fb01cb75bd304847204ff9298b4a36"));
     assertThat(accessors.isInactivityLeak(normal)).isFalse();
     assertThat(accessors.isInactivityLeak(leak)).isTrue();
   }
@@ -180,22 +180,22 @@ class EpochProcessorPqTest {
   @Test
   void stepsMatchTheSpecs() throws Exception {
     assertThat(justify(normal).hashTreeRoot())
-        .isEqualTo(root("0xe6d5db079ff8b8e5ab40bfe4ec9be9afe574a1f12af3c3f05c8b57dd824afcc4"));
+        .isEqualTo(root("0x7d5da18320159764af0070e8f69f8a760f3c76501f53eb20765bdc83aa22eb0e"));
     assertThat(updateInactivity(normal).hashTreeRoot())
-        .isEqualTo(root("0x0b785d0dba0bbe363d8033c748003df89f5407fe9d19c4515adc55ec276aa32d"));
+        .isEqualTo(root("0x8d235313b7f2a77ea31be606d680b7e127150a15bb4a6b5c0675f5be93817d45"));
     assertThat(reward(normal).hashTreeRoot())
-        .isEqualTo(root("0x680a8146d488ae8566f0a2addd8bcf011505615e1f97065d663680e9380b6ede"));
+        .isEqualTo(root("0xd33e81437d56a6805cace94eb91e7e697f68869b0cbeb733f299a4820382fb64"));
     assertThat(updateRegistry(normal).hashTreeRoot())
-        .isEqualTo(root("0xaa31298c48d28c5a199530bb81677aadb5066aaa86fbb9144782e823d9859d84"));
+        .isEqualTo(root("0xaa5d8318fbff50d2b54dc214d53986d83c3b18dc2d7a7812f32e697279893901"));
 
     assertThat(justify(leak).hashTreeRoot())
-        .isEqualTo(root("0xb51e36eb4dd284506972a6bdb9d486fd8b0864b10133d8112ae92b014f6a02c8"));
+        .isEqualTo(root("0x5da0f4fa9a07c942cf0135eb6105f6c019ce57d37f9e3d038bc72099120ab631"));
     assertThat(updateInactivity(leak).hashTreeRoot())
-        .isEqualTo(root("0xe28c0b573cfbb1ecd602c71a4f3b5721924bc6204b4f4f02a95bbc422b0e8dd0"));
+        .isEqualTo(root("0x3675b52f11a677394736ef7d3c94f0e4d84b9c880ed765621b91d8b3b5a46234"));
     assertThat(reward(leak).hashTreeRoot())
-        .isEqualTo(root("0x5522130f36ec293dcb315594f7e5650d652da017461929e326e16e3075c8795b"));
+        .isEqualTo(root("0x41cd831860b74de54425ccf46f1f8bc3774e865e1d297de9d783c298ba59771b"));
     assertThat(updateRegistry(leak).hashTreeRoot())
-        .isEqualTo(root("0x5ae7e06fb7719460ad10098bf966f451cb90b3c9c8737d37d906b410fa9ed3b7"));
+        .isEqualTo(root("0x41ffa194ab869aee931b7bb396b37f553a87fc0932544bb0e73557879f433d79"));
   }
 
   private void assertDeltas(

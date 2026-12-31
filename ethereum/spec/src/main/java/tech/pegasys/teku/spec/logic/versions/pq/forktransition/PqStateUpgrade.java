@@ -18,7 +18,6 @@ import static tech.pegasys.teku.spec.constants.PqConstants.BLS_VALIDATOR_VERSION
 import static tech.pegasys.teku.spec.constants.PqConstants.COMPOUNDING_VALIDATOR_VERSION;
 import static tech.pegasys.teku.spec.constants.PqConstants.ETH1_VALIDATOR_VERSION;
 import static tech.pegasys.teku.spec.constants.PqConstants.PQ_VALIDATOR_VERSION;
-import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_DEPOSIT_PREFIX;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_PUBKEY_SIZE;
 import static tech.pegasys.teku.spec.constants.PqConstants.ZERO_VRF_ROOT;
 
@@ -29,14 +28,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.ethereum.execution.types.Eth1Address;
 import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.ssz.SszVector;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszUInt64Vector;
-import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
-import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszUInt64VectorSchema;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.config.SpecConfigPq;
@@ -57,21 +55,19 @@ import tech.pegasys.teku.spec.datastructures.state.versions.heze.BuilderPqRegist
 import tech.pegasys.teku.spec.datastructures.state.versions.heze.ValidatorPqRegistration;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
-import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
-import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.logic.common.forktransition.StateUpgrade;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.BeaconStateAccessorsGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.MiscHelpersGloas;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.PredicatesGloas;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateAccessorsPq;
+import tech.pegasys.teku.spec.logic.versions.pq.helpers.BeaconStateMutatorsPq;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
-import tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq;
 import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.AttestingSets;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 /**
- * upgrade_to_izar of consensus-specs v1.7.2, with the attesting sets of EIP-8558. The Heze state is
+ * upgrade_to_izar of consensus-specs v1.7.5, with the attesting sets of EIP-8558. The Heze state is
  * read with Heze's helpers: Izar's take the active validators from the attesting sets and the
  * maximum effective balance from the validator.
  */
@@ -81,6 +77,7 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
   private final SchemaDefinitionsPq schemaDefinitions;
   private final MiscHelpersPq miscHelpers;
   private final BeaconStateAccessorsPq beaconStateAccessors;
+  private final BeaconStateMutatorsPq beaconStateMutators;
   private final AttestingSets attestingSets;
   private final PredicatesGloas hezePredicates;
   private final MiscHelpersGloas hezeMiscHelpers;
@@ -90,11 +87,13 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
       final SpecConfigPq config,
       final SchemaDefinitionsPq schemaDefinitions,
       final MiscHelpersPq miscHelpers,
-      final BeaconStateAccessorsPq beaconStateAccessors) {
+      final BeaconStateAccessorsPq beaconStateAccessors,
+      final BeaconStateMutatorsPq beaconStateMutators) {
     this.config = config;
     this.schemaDefinitions = schemaDefinitions;
     this.miscHelpers = miscHelpers;
     this.beaconStateAccessors = beaconStateAccessors;
+    this.beaconStateMutators = beaconStateMutators;
     this.attestingSets =
         new AttestingSets(config, miscHelpers, beaconStateAccessors, schemaDefinitions);
     this.hezePredicates = new PredicatesGloas(config);
@@ -161,12 +160,11 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
               state.setNextWithdrawalIndex(pre.getNextWithdrawalIndex());
               state.setNextWithdrawalValidatorIndex(pre.getNextWithdrawalValidatorIndex());
               state.setHistoricalSummaries(pre.getHistoricalSummaries());
-              state.setDepositBalanceToConsume(pre.getDepositBalanceToConsume());
+              state.setDepositBalanceToConsume(UInt64.ZERO);
               state.setExitBalanceToConsume(pre.getExitBalanceToConsume());
               state.setEarliestExitEpoch(pre.getEarliestExitEpoch());
               state.setConsolidationBalanceToConsume(pre.getConsolidationBalanceToConsume());
               state.setEarliestConsolidationEpoch(pre.getEarliestConsolidationEpoch());
-              state.setPendingDeposits(processLegacyDeposits(pre, validators));
               state.setPendingPartialWithdrawals(
                   pre.getPendingPartialWithdrawals().stream()
                       .filter(withdrawal -> !legacy[withdrawal.getValidatorIndex().intValue()])
@@ -178,6 +176,7 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
                   computeBuilderPendingPayments(pre, builderRegistrations.keySet()));
               state.setBuilderPendingWithdrawals(
                   computeBuilderPendingWithdrawals(pre, builderRegistrations.keySet(), quorum));
+              processLegacyDeposits(pre, state);
               state.setLatestExecutionPayloadBid(pre.getLatestExecutionPayloadBid());
               state.setPayloadExpectedWithdrawals(pre.getPayloadExpectedWithdrawals());
 
@@ -437,41 +436,26 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
   }
 
   /**
-   * process_legacy_deposits: a deposit for an existing validator names its XMSS key, one naming a
-   * new legacy key is kept, and one naming an XMSS key is removed.
+   * process_legacy_deposits: every pending deposit is refunded. A top-up is refunded to its
+   * validator's execution address, if it has one, since Heze ignores the top-up's credentials.
    */
-  private SszList<PendingDeposit> processLegacyDeposits(
-      final BeaconStateHeze pre, final List<ValidatorPq> validators) {
-    final Map<Bytes48, Integer> validatorIndices = new HashMap<>();
-    final SszList<Validator> preValidators = pre.getValidators();
-    for (int index = preValidators.size() - 1; index >= 0; index--) {
-      validatorIndices.put(preValidators.get(index).getPubkeyBytes(), index);
+  private void processLegacyDeposits(final BeaconStateHeze pre, final MutableBeaconStatePq state) {
+    if (pre.getPendingDeposits().isEmpty()) {
+      return;
     }
-    final List<PendingDeposit> pendingDeposits = new ArrayList<>();
+    final Map<Bytes48, Validator> validatorsByPubkey = new HashMap<>();
+    for (final Validator validator : pre.getValidators()) {
+      validatorsByPubkey.put(validator.getPubkeyBytes(), validator);
+    }
     for (final PendingDeposit deposit : pre.getPendingDeposits()) {
-      final Integer index = validatorIndices.get(deposit.getPublicKeyBytes());
-      final Bytes48 pubkey;
-      if (index != null) {
-        pubkey =
-            Bytes48.wrap(
-                Bytes.concatenate(
-                    XMSS_DEPOSIT_PREFIX, validators.get(index).getXmssPublicKey().toBytes()));
-      } else if (PredicatesPq.isLegacyPubkey(deposit.getPublicKeyBytes())) {
-        pubkey = deposit.getPublicKeyBytes();
-      } else {
-        continue;
-      }
-      pendingDeposits.add(
-          schemaDefinitions
-              .getPendingDepositSchema()
-              .create(
-                  new SszPublicKey(pubkey),
-                  SszBytes32.of(deposit.getWithdrawalCredentials()),
-                  SszUInt64.of(deposit.getAmount()),
-                  new SszSignature(deposit.getSignature()),
-                  SszUInt64.of(deposit.getSlot())));
+      final Validator validator = validatorsByPubkey.get(deposit.getPublicKeyBytes());
+      final Bytes32 withdrawalCredentials =
+          validator != null && hezePredicates.hasExecutionWithdrawalCredential(validator)
+              ? validator.getWithdrawalCredentials()
+              : deposit.getWithdrawalCredentials();
+      beaconStateMutators.queueLegacyDepositRefund(
+          state, withdrawalCredentials, deposit.getAmount());
     }
-    return schemaDefinitions.getPendingDepositsSchema().createFromElements(pendingDeposits);
   }
 
   /**
