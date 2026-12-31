@@ -54,6 +54,7 @@ import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
 import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 
 public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecarRecoveringCustody {
   private static final Logger LOG = LogManager.getLogger();
@@ -64,6 +65,7 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
   private final BiConsumer<DataColumnSidecar, RemoteOrigin> dataColumnSidecarPublisher;
   private final CustodyGroupCountManager custodyGroupCountManager;
   private final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator;
+  private final GossipValidationHelper gossipValidationHelper;
 
   private final long columnCount;
   private final int recoverColumnCount;
@@ -93,6 +95,7 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
       final BiConsumer<DataColumnSidecar, RemoteOrigin> dataColumnSidecarPublisher,
       final CustodyGroupCountManager custodyGroupCountManager,
       final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator,
+      final GossipValidationHelper gossipValidationHelper,
       final int columnCount,
       final int groupCount,
       final Function<UInt64, Duration> slotToRecoveryDelay,
@@ -106,6 +109,7 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
     this.dataColumnSidecarPublisher = dataColumnSidecarPublisher;
     this.custodyGroupCountManager = custodyGroupCountManager;
     this.dataColumnSidecarGossipValidator = dataColumnSidecarGossipValidator;
+    this.gossipValidationHelper = gossipValidationHelper;
     this.recoveryTasksSizeTarget = recoveryTasksSizeTarget;
     this.completedSlotsSizeTarget = completedSlotsSizeTarget;
     this.slotToRecoveryDelay = slotToRecoveryDelay;
@@ -137,6 +141,7 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
       final BiConsumer<DataColumnSidecar, RemoteOrigin> dataColumnSidecarPublisher,
       final CustodyGroupCountManager custodyGroupCountManager,
       final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator,
+      final GossipValidationHelper gossipValidationHelper,
       final int columnCount,
       final int groupCount,
       final Function<UInt64, Duration> slotToRecoveryDelay,
@@ -149,6 +154,7 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
         dataColumnSidecarPublisher,
         custodyGroupCountManager,
         dataColumnSidecarGossipValidator,
+        gossipValidationHelper,
         columnCount,
         groupCount,
         slotToRecoveryDelay,
@@ -344,7 +350,8 @@ public class DataColumnSidecarRecoveringCustodyImpl implements DataColumnSidecar
           if (existingSidecarsIndices.contains(dataColumnSidecar.getIndex())) {
             return;
           }
-          if (inSync) {
+          // Peers ignore finalized columns on gossip, e.g. those recovered during backfill
+          if (inSync && !gossipValidationHelper.isSlotFinalized(dataColumnSidecar.getSlot())) {
             dataColumnSidecarPublisher.accept(dataColumnSidecar, RECOVERED);
           }
           recoveredColumnSidecarSubscribers.forEach(

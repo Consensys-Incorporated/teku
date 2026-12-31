@@ -1208,6 +1208,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
             dataColumnSidecarGossipChannel::publishDataColumnSidecar,
             custodyGroupCountManager,
             dataColumnSidecarGossipValidator,
+            gossipValidationHelper,
             specConfigFulu.getNumberOfColumns(),
             specConfigFulu.getNumberOfCustodyGroups(),
             slot -> {
