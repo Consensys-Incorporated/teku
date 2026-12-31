@@ -40,10 +40,13 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  */
 public final class XmssSigningKey implements AutoCloseable {
 
+  /** The level of the tree whose nodes the {@link #cacheToBytes() cache} holds. Leaves are 0. */
+  public static final int CACHE_LEVEL = 13;
+
   // The layout of eth-xmss-vrf's cache, which cacheSize follows
   private static final int CACHE_HEADER_SIZE = 2 * XmssConstants.LEAF_INDEX_SIZE;
   private static final int CACHE_ROOT_SIZE = 20;
-  static final int CACHE_BOTTOM_TREE_LEAVES = 1 << 13;
+  static final int CACHE_BOTTOM_TREE_LEAVES = 1 << CACHE_LEVEL;
 
   private final org.ethereum.ethxmssvrf.XmssSecretKey key;
   private final XmssPublicKey publicKey;

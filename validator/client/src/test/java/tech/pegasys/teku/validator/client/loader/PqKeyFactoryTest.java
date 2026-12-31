@@ -69,6 +69,7 @@ import tech.pegasys.teku.spec.signatures.xmss.XmssLeafLimit;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.xmss.Vrf;
+import tech.pegasys.teku.xmss.VrfTree;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 import tech.pegasys.teku.xmss.XmssSignature;
 import tech.pegasys.teku.xmss.XmssSignatureVerifier;
@@ -88,6 +89,7 @@ class PqKeyFactoryTest {
   @TempDir Path slashingProtectionDir;
   @TempDir Path cacheDir;
   @TempDir Path publishedDir;
+  @TempDir Path keystoreDir;
 
   private static final UInt64 GENESIS_TIME = UInt64.valueOf(1_000);
   // A new network's keys load before its genesis
@@ -379,6 +381,39 @@ class PqKeyFactoryTest {
   }
 
   @Test
+  void loadsTheKeysFromTheCachesNextToTheirKeystoreBeforeAnyOther() throws Exception {
+    final PublishedKeyFile published = publishKeyAt(0);
+    final PublishedXmssCaches caches = spy(new PublishedXmssCaches(published.file().toUri()));
+    // The header of ERC-8519's caches, whose rest is the library's
+    Files.write(
+        keystoreDir.resolve("keystore.xmsscache"),
+        Bytes.concatenate(Bytes.of(1, 13), published.record()).toArrayUnsafe());
+    try (VrfTree tree = PqDerivedKeys.deriveVrfTree(seeds.vrfSeed(), PUBLISHED_RANGES)) {
+      Files.write(
+          keystoreDir.resolve("keystore.vrfcache"),
+          Bytes.concatenate(Bytes.of(1, 5), tree.cacheToBytes()).toArrayUnsafe());
+    }
+
+    try (LogCaptor logCaptor = LogCaptor.forClass(PqKeyFactory.class)) {
+      final PqKeyFactory factory = factory(PqKeyRanges.DEFAULT, Optional.of(caches));
+      final PqValidatorKeys keys =
+          factory.create(blsPublicKey, seeds, keystore(0, published.publicKey()));
+
+      assertThat(keys.xmssSigner().getPublicKey()).isEqualTo(published.publicKey());
+      assertThat(keys.vrfTree().getRoot())
+          .isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed(), PUBLISHED_RANGES));
+      factory.logXmssKeySummary();
+      logCaptor.assertInfoLog(
+          "leanXMSS keys loaded so far: 1 from the caches next to their keystores, 0 from the local"
+              + " cache, 0 from the published caches, 0 built from their seeds");
+    }
+    verify(caches, never()).load(anyLong(), any(), any(), any());
+    // Not saved a second time
+    assertThat(cacheFile()).doesNotExist();
+    assertThat(vrfCacheFile()).doesNotExist();
+  }
+
+  @Test
   void buildsTheXmssKeyWhenThePublishedCacheIsNotOfIt() throws Exception {
     // The key is at account 1, but the keystore names account 0
     final PublishedKeyFile published = publishKeyAt(1);
@@ -430,8 +465,8 @@ class PqKeyFactoryTest {
       factory.logXmssKeySummary();
 
       logCaptor.assertInfoLog(
-          "leanXMSS keys loaded so far: 2 from the local cache, 1 from the published caches, 1"
-              + " built from their seeds");
+          "leanXMSS keys loaded so far: 0 from the caches next to their keystores, 2 from the local"
+              + " cache, 1 from the published caches, 1 built from their seeds");
       assertThat(logCaptor.getErrorLogs()).isEmpty();
     }
   }
@@ -505,7 +540,7 @@ class PqKeyFactoryTest {
   private Optional<PqKeystore> keystore(final long account, final XmssPublicKey publicKey) {
     return Optional.of(
         new PqKeystore(
-            Path.of("keystore.json"),
+            keystoreDir.resolve("keystore.json"),
             publicKey,
             PqDerivedKeys.vrfRoot(seeds.vrfSeed(), PUBLISHED_RANGES),
             PUBLISHED_RANGES,

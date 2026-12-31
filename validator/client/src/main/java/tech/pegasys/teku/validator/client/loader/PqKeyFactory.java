@@ -54,13 +54,16 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
 
 /**
  * Builds a validator's PQ keys from its seeds, over the ranges its ERC-8519 keystore gives, or the
- * network's ({@code --xmss-leaves}, {@code --vrf-slots}) without one. The XMSS key's tree is saved
- * in {@code <cache directory>/<BLS public key>.xmss-cache}, its public key then the tree, and
- * loaded from there on later starts unless it is over other leaves. On a first start, a key from an
- * ERC-8519 keystore loads from the network's published caches ({@code --xmss-cache-url}) if given,
- * and is built otherwise. The VRF tree, which takes about a quarter of a second to derive over 2^20
- * slots, is saved likewise in {@code <cache directory>/<BLS public key>.vrf-cache}: its first and
- * last slots, each a little-endian uint64, its root, then the tree.
+ * network's ({@code --xmss-leaves}, {@code --vrf-slots}) without one. Building takes long, so each
+ * key loads from the first of these that has it: the caches next to its keystore ({@link
+ * KeystoreCaches}), the local caches, and for a leanXMSS key the network's published ones ({@code
+ * --xmss-cache-url}).
+ *
+ * <p>Built and published keys are saved in the local caches: a leanXMSS key's tree in {@code <cache
+ * directory>/<BLS public key>.xmss-cache}, its public key then the tree, and a VRF tree, which
+ * takes about a quarter of a second to derive over 2^20 slots, in {@code <cache directory>/<BLS
+ * public key>.vrf-cache}: its first and last slots, each a little-endian uint64, its root, then the
+ * tree.
  *
  * <p>Blocks and attestations pass the validator's slashing protection before the XMSS key signs
  * them, and every signature takes its leaf from the key's counter.
@@ -78,10 +81,12 @@ public class PqKeyFactory {
   private final SyncDataAccessor cacheAccessor;
   private final AsyncRunner asyncRunner;
   private final PqKeyRanges ranges;
+  private final KeystoreCaches keystoreCaches = new KeystoreCaches();
   private final Optional<PublishedXmssCaches> publishedCaches;
   private final BiFunction<Bytes32, PqKeyRanges, XmssSigningKey> xmssKeyBuilder;
   private final Lock buildLock = new ReentrantLock();
   private final AtomicBoolean alreadyWarnedOnMissingAccount = new AtomicBoolean();
+  private final AtomicInteger keystoreCachedKeyCount = new AtomicInteger();
   private final AtomicInteger locallyCachedKeyCount = new AtomicInteger();
   private final AtomicInteger publishedKeyCount = new AtomicInteger();
   private final AtomicInteger builtKeyCount = new AtomicInteger();
@@ -157,8 +162,9 @@ public class PqKeyFactory {
    */
   public void logXmssKeySummary() {
     LOG.info(
-        "leanXMSS keys loaded so far: {} from the local cache, {} from the published caches, {}"
-            + " built from their seeds",
+        "leanXMSS keys loaded so far: {} from the caches next to their keystores, {} from the"
+            + " local cache, {} from the published caches, {} built from their seeds",
+        keystoreCachedKeyCount,
         locallyCachedKeyCount,
         publishedKeyCount,
         builtKeyCount);
@@ -208,6 +214,12 @@ public class PqKeyFactory {
       final BLSPublicKey blsPublicKey,
       final Bytes32 xmssSeed,
       final Optional<PqKeystore> keystore) {
+    final Optional<XmssSigningKey> keystoreCached =
+        keystore.flatMap(pqKeystore -> keystoreCaches.loadXmssKey(pqKeystore, xmssSeed));
+    if (keystoreCached.isPresent()) {
+      keystoreCachedKeyCount.incrementAndGet();
+      return keystoreCached.get();
+    }
     final PqKeyRanges keyRanges = keystore.map(PqKeystore::ranges).orElse(ranges);
     final Path cachePath =
         cacheDirectory.resolve(
@@ -268,6 +280,11 @@ public class PqKeyFactory {
 
   private VrfTree loadVrfTree(
       final BLSPublicKey blsPublicKey, final Bytes32 vrfSeed, final Optional<PqKeystore> keystore) {
+    final Optional<VrfTree> keystoreCached =
+        keystore.flatMap(pqKeystore -> keystoreCaches.loadVrfTree(pqKeystore, vrfSeed));
+    if (keystoreCached.isPresent()) {
+      return keystoreCached.get();
+    }
     final PqKeyRanges keyRanges = keystore.map(PqKeystore::ranges).orElse(ranges);
     final Bytes slots = vrfSlotsHeader(keyRanges);
     final Path cachePath =
