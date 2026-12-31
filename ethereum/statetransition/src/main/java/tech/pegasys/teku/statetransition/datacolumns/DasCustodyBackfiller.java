@@ -42,7 +42,9 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeData;
+import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
 import tech.pegasys.teku.spec.datastructures.util.DataColumnSlotAndIdentifier;
 import tech.pegasys.teku.spec.logic.versions.fulu.helpers.MiscHelpersFulu;
@@ -460,6 +462,14 @@ public class DasCustodyBackfiller extends Service
    */
   private SafeFuture<Boolean> calculateAndUpdateEarliestAvailableCustodySlot(
       final BatchData batchData) {
+    if (batchData.hasBlockAwaitingPayload()) {
+      LOG.debug(
+          "DasCustodyBackfiller: a block in slots {} to {} is still waiting for its execution payload. Retrying on the next poll.",
+          batchData.fromSlot(),
+          batchData.toSlot());
+      return SafeFuture.completedFuture(false);
+    }
+
     if (batchData.isHeadsCustodyCheckBatch) {
       isFirstRoundAfterStartup = false;
       headsBatchLatestSlot = Optional.empty();
@@ -596,7 +606,7 @@ public class DasCustodyBackfiller extends Service
                         combinedChainDataClient.getFinalizedBlockAtSlotExact(slot))
                     .mapAsync(
                         block ->
-                            resolveBlobsPresence(block, slot, this::isFinalizedPayloadDelivered));
+                            resolveBlobsPresence(block, slot, this::getFinalizedPayloadStatus));
               }
               return AsyncStream.createUnsafe(
                       combinedChainDataClient
@@ -613,7 +623,8 @@ public class DasCustodyBackfiller extends Service
                           resolveBlobsPresence(
                               block,
                               slot,
-                              hotBlock -> SafeFuture.completedFuture(isPayloadImported(hotBlock))));
+                              hotBlock ->
+                                  SafeFuture.completedFuture(getRecentPayloadStatus(hotBlock))));
             })
         .toList();
   }
@@ -625,38 +636,44 @@ public class DasCustodyBackfiller extends Service
   private SafeFuture<SlotAndBlockRootWithBlobsPresence> resolveBlobsPresence(
       final Optional<SignedBeaconBlock> maybeBlock,
       final UInt64 slot,
-      final Function<SignedBeaconBlock, SafeFuture<Boolean>> payloadDeliveredCheck) {
+      final Function<SignedBeaconBlock, SafeFuture<PayloadStatus>> payloadStatusProvider) {
     final SlotAndBlockRootWithBlobsPresence blockInfo =
         SlotAndBlockRootWithBlobsPresence.fromBlockAtSlot(maybeBlock, slot);
     if (!blockInfo.hasBlobs() || !spec.isExecutionPayloadEnvelopeAvailableAtSlot(slot)) {
       return SafeFuture.completedFuture(blockInfo);
     }
-    return payloadDeliveredCheck
+    return payloadStatusProvider
         .apply(maybeBlock.orElseThrow())
         .thenApply(
-            payloadDelivered -> {
-              if (payloadDelivered) {
-                return blockInfo;
-              }
-              LOG.debug(
-                  "DasCustodyBackfiller: no columns required for block {} at slot {}, its execution payload was not delivered",
-                  blockInfo.blockRoot().orElseThrow(),
-                  slot);
-              return blockInfo.withoutBlobs();
-            });
+            payloadStatus ->
+                switch (payloadStatus) {
+                  case DELIVERED -> blockInfo;
+                  case AWAITING -> blockInfo.awaitingPayload();
+                  case WITHHELD -> {
+                    LOG.debug(
+                        "DasCustodyBackfiller: no columns required for block {} at slot {}, its execution payload was not delivered",
+                        blockInfo.blockRoot().orElseThrow(),
+                        slot);
+                    yield blockInfo.withoutBlobs();
+                  }
+                });
   }
 
   /**
    * The next finalized block shows whether the payload is part of the finalized chain. The latest
    * finalized block has no such block yet.
    */
-  private SafeFuture<Boolean> isFinalizedPayloadDelivered(final SignedBeaconBlock block) {
+  private SafeFuture<PayloadStatus> getFinalizedPayloadStatus(final SignedBeaconBlock block) {
     return findFinalizedChild(block)
         .thenApply(
             maybeChild ->
                 maybeChild
-                    .map(child -> MiscHelpersGloas.isParentBlockFull(block, child))
-                    .orElseGet(() -> isPayloadImported(block)));
+                    .map(
+                        child ->
+                            MiscHelpersGloas.isParentBlockFull(block, child)
+                                ? PayloadStatus.DELIVERED
+                                : PayloadStatus.WITHHELD)
+                    .orElseGet(() -> getRecentPayloadStatus(block)));
   }
 
   private SafeFuture<Optional<SignedBeaconBlock>> findFinalizedChild(
@@ -675,16 +692,40 @@ public class DasCustodyBackfiller extends Service
   }
 
   /**
-   * A payload is only imported once its columns are available, so if it arrives after this check,
-   * its columns are downloaded by the import. A block that fork choice doesn't track is assumed to
-   * have its payload, so that its columns are never skipped by mistake.
+   * If the payload is not imported yet, we wait until it is, or until another block builds on this
+   * one without it. We can't just skip the block: the payload import only downloads the columns we
+   * needed when the block was first seen. If our custody has grown since, the new columns would
+   * stay missing.
+   *
+   * <p>If fork choice doesn't know the block, we assume the payload was delivered, so we never skip
+   * columns by mistake.
    */
-  private boolean isPayloadImported(final SignedBeaconBlock block) {
-    return !combinedChainDataClient
-        .getRecentChainData()
-        .getForkChoiceStrategy()
-        .map(forkChoice -> forkChoice.isAwaitingExecutionPayload(block.getRoot()))
-        .orElse(false);
+  private PayloadStatus getRecentPayloadStatus(final SignedBeaconBlock block) {
+    final Optional<ReadOnlyForkChoiceStrategy> maybeForkChoice =
+        combinedChainDataClient.getRecentChainData().getForkChoiceStrategy();
+    if (maybeForkChoice.isEmpty()
+        || !maybeForkChoice.get().isAwaitingExecutionPayload(block.getRoot())) {
+      return PayloadStatus.DELIVERED;
+    }
+    return hasChildBuiltWithoutPayload(maybeForkChoice.get(), block.getRoot())
+        ? PayloadStatus.WITHHELD
+        : PayloadStatus.AWAITING;
+  }
+
+  private boolean hasChildBuiltWithoutPayload(
+      final ReadOnlyForkChoiceStrategy forkChoice, final Bytes32 blockRoot) {
+    return forkChoice.getBlockDataWithParent().stream()
+        .flatMap(nodeWithParent -> nodeWithParent.parent().stream())
+        .anyMatch(
+            parent ->
+                parent.getRoot().equals(blockRoot)
+                    && parent.getPayloadStatus() == ForkChoicePayloadStatus.PAYLOAD_STATUS_EMPTY);
+  }
+
+  private enum PayloadStatus {
+    DELIVERED,
+    AWAITING,
+    WITHHELD
   }
 
   private record BatchData(
@@ -726,6 +767,10 @@ public class DasCustodyBackfiller extends Service
           .min(UInt64::compareTo);
     }
 
+    boolean hasBlockAwaitingPayload() {
+      return blocksInfo.stream().anyMatch(SlotAndBlockRootWithBlobsPresence::isAwaitingPayload);
+    }
+
     Set<DataColumnSlotAndIdentifier> calculateMissingColumnIndexes() {
       return blocksInfo.stream()
           .filter(SlotAndBlockRootWithBlobsPresence::hasBlobs)
@@ -746,15 +791,20 @@ public class DasCustodyBackfiller extends Service
   }
 
   private record SlotAndBlockRootWithBlobsPresence(
-      UInt64 slot, Optional<Bytes32> blockRoot, boolean hasBlobs) {
+      UInt64 slot, Optional<Bytes32> blockRoot, boolean hasBlobs, boolean isAwaitingPayload) {
     SlotAndBlockRootWithBlobsPresence withoutBlobs() {
-      return new SlotAndBlockRootWithBlobsPresence(slot, blockRoot, false);
+      return new SlotAndBlockRootWithBlobsPresence(slot, blockRoot, false, false);
+    }
+
+    /** There are no columns to request until the payload arrives. */
+    SlotAndBlockRootWithBlobsPresence awaitingPayload() {
+      return new SlotAndBlockRootWithBlobsPresence(slot, blockRoot, false, true);
     }
 
     static SlotAndBlockRootWithBlobsPresence fromBlockAtSlot(
         final Optional<SignedBeaconBlock> block, final UInt64 slot) {
       if (block.isEmpty()) {
-        return new SlotAndBlockRootWithBlobsPresence(slot, Optional.empty(), false);
+        return new SlotAndBlockRootWithBlobsPresence(slot, Optional.empty(), false, false);
       }
       checkArgument(block.get().getSlot().equals(slot), "Inconsistent block slot");
       return new SlotAndBlockRootWithBlobsPresence(
@@ -766,7 +816,8 @@ public class DasCustodyBackfiller extends Service
               .getBody()
               .getOptionalBlobKzgCommitments()
               .map(commitments -> !commitments.isEmpty())
-              .orElse(false));
+              .orElse(false),
+          false);
     }
   }
 }

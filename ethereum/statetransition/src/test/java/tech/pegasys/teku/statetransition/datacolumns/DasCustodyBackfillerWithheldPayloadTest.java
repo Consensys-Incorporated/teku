@@ -126,12 +126,7 @@ class DasCustodyBackfillerWithheldPayloadTest {
     addBlock(8, Payload.DELIVERED);
     addBlock(9, Payload.DELIVERED);
     storageSystem.chainUpdater().finalizeEpoch(1);
-    CUSTODY_INDICES.forEach(
-        index ->
-            columnsServedByPeers.put(
-                new DataColumnSlotAndIdentifier(
-                    deliveredBlock.getSlot(), deliveredBlock.getRoot(), index),
-                dataStructureUtil.randomDataColumnSidecar(deliveredBlock, index)));
+    serveColumns(deliveredBlock);
 
     runBackfill(6, 5);
 
@@ -175,11 +170,79 @@ class DasCustodyBackfillerWithheldPayloadTest {
   void shouldMovePastRecentBlockWithWithheldPayload() {
     addBlock(4, Payload.DELIVERED);
     addBlock(5, Payload.WITHHELD);
+    addBlock(6, Payload.DELIVERED);
 
     runBackfill(6, 1);
 
     assertColumnsRequestedForSlots();
     assertThat(earliestAvailableSlot.get()).contains(UInt64.valueOf(5));
+  }
+
+  @TestTemplate
+  void shouldRequestColumnsOncePayloadOfLatestBlockIsImported() {
+    addBlock(4, Payload.DELIVERED);
+    final SignedBeaconBlock latestBlock = addBlock(5, Payload.WITHHELD);
+
+    runBackfill(6, 1);
+
+    assertColumnsRequestedForSlots();
+    assertThat(earliestAvailableSlot.get()).contains(UInt64.valueOf(6));
+
+    serveColumns(latestBlock);
+    storageSystem
+        .chainUpdater()
+        .saveExecutionPayload(
+            dataStructureUtil.randomSignedExecutionPayloadEnvelopeForBlock(latestBlock));
+    asyncRunner.executeQueuedActions();
+
+    assertColumnsRequestedForSlots(5);
+    assertThat(earliestAvailableSlot.get()).contains(UInt64.valueOf(5));
+  }
+
+  @TestTemplate
+  void shouldMovePastLatestBlockOnceNextBlockBuildsOnItWithoutPayload() {
+    addBlock(4, Payload.DELIVERED);
+    addBlock(5, Payload.WITHHELD);
+
+    runBackfill(6, 1);
+
+    assertThat(earliestAvailableSlot.get()).contains(UInt64.valueOf(6));
+
+    addBlock(6, Payload.DELIVERED);
+    asyncRunner.executeQueuedActions();
+
+    assertColumnsRequestedForSlots();
+    assertThat(earliestAvailableSlot.get()).contains(UInt64.valueOf(5));
+  }
+
+  @TestTemplate
+  void shouldRepeatFirstBatchAfterStartupUntilPayloadOfLatestBlockIsImported() {
+    final SignedBeaconBlock latestBlock = addBlock(5, Payload.WITHHELD);
+
+    // everything was backfilled before the restart, so only the latest blocks are checked
+    runBackfill(1, 1, true);
+
+    assertColumnsRequestedForSlots();
+
+    storageSystem
+        .chainUpdater()
+        .saveExecutionPayload(
+            dataStructureUtil.randomSignedExecutionPayloadEnvelopeForBlock(latestBlock));
+    asyncRunner.executeQueuedActions();
+
+    assertColumnsRequestedForSlots(5);
+  }
+
+  @TestTemplate
+  void shouldRequestColumnsOfOtherBlocksWhileLatestBlockAwaitsPayload() {
+    final SignedBeaconBlock deliveredBlock = addBlock(4, Payload.DELIVERED);
+    addBlock(5, Payload.WITHHELD);
+    serveColumns(deliveredBlock);
+
+    runBackfill(6, 2);
+
+    assertColumnsRequestedForSlots(4);
+    assertThat(earliestAvailableSlot.get()).contains(UInt64.valueOf(6));
   }
 
   private enum Payload {
@@ -205,8 +268,21 @@ class DasCustodyBackfillerWithheldPayloadTest {
     return block.getBlock();
   }
 
+  private void serveColumns(final SignedBeaconBlock block) {
+    CUSTODY_INDICES.forEach(
+        index ->
+            columnsServedByPeers.put(
+                new DataColumnSlotAndIdentifier(block.getSlot(), block.getRoot(), index),
+                dataStructureUtil.randomDataColumnSidecar(block, index)));
+  }
+
   /** Runs one batch only: it covers the {@code batchSizeInSlots} slots before the start slot. */
   private void runBackfill(final int startSlot, final int batchSizeInSlots) {
+    runBackfill(startSlot, batchSizeInSlots, false);
+  }
+
+  private void runBackfill(
+      final int startSlot, final int batchSizeInSlots, final boolean firstRoundAfterStartup) {
     earliestAvailableSlot.set(Optional.of(UInt64.valueOf(startSlot)));
     final DasCustodyBackfiller backfiller =
         new DasCustodyBackfiller(
@@ -224,7 +300,7 @@ class DasCustodyBackfillerWithheldPayloadTest {
             },
             batchSizeInSlots,
             spec);
-    backfiller.setFirstRoundAfterStartup(false);
+    backfiller.setFirstRoundAfterStartup(firstRoundAfterStartup);
     backfiller.onNodeSyncStateChanged(true);
     assertThat(backfiller.start()).isCompleted();
     asyncRunner.executeQueuedActions();
