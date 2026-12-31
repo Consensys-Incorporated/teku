@@ -88,11 +88,13 @@ public class DataColumnSidecarRecoveringCustodyTest {
   private final BiConsumer<DataColumnSidecar, RemoteOrigin> dataColumnSidecarPublisher =
       mock(BiConsumer.class);
 
+  private final GossipValidationHelper gossipValidationHelper = mock(GossipValidationHelper.class);
+
   private final DataColumnSidecarGossipValidator dataColumnSidecarGossipValidator =
       DataColumnSidecarGossipValidator.create(
           spec,
           new HashMap<>(),
-          mock(GossipValidationHelper.class),
+          gossipValidationHelper,
           mock(BlobKzgCommitmentsProvider.class),
           stubMetricsSystem,
           stubTimeProvider);
@@ -132,6 +134,7 @@ public class DataColumnSidecarRecoveringCustodyTest {
         dataColumnSidecarPublisher,
         custodyGroupCountManager,
         dataColumnSidecarGossipValidator,
+        gossipValidationHelper,
         config.getNumberOfColumns(),
         config.getNumberOfCustodyGroups(),
         __ -> Duration.ofSeconds(2),
@@ -150,6 +153,7 @@ public class DataColumnSidecarRecoveringCustodyTest {
             dataColumnSidecarPublisher,
             createCustodyGroupCountManager(0, config.getSamplesPerSlot()),
             dataColumnSidecarGossipValidator,
+            gossipValidationHelper,
             config.getNumberOfColumns(),
             config.getNumberOfCustodyGroups(),
             __ -> Duration.ofSeconds(2),
@@ -374,6 +378,32 @@ public class DataColumnSidecarRecoveringCustodyTest {
     verify(miscHelpersFulu).reconstructAllDataColumnSidecars(anyCollection());
 
     // post reconstructed
+    verify(delegate, times(128)).onNewValidatedDataColumnSidecar(any(), eq(RemoteOrigin.RECOVERED));
+    verify(dataColumnSidecarPublisher, never()).accept(any(), any());
+  }
+
+  @Test
+  void shouldNotPublishRecoveredDataColumnSidecarsOfFinalizedSlot() {
+    when(gossipValidationHelper.isSlotFinalized(slot)).thenReturn(true);
+    // backfill of an old block while the node is in sync
+    custody.onSlot(UInt64.valueOf(1000));
+
+    final Map<UInt64, DataColumnSidecar> sidecars =
+        columnIndices
+            .get()
+            .map(i -> dataStructureUtil.randomDataColumnSidecar(signedBeaconBlock.asHeader(), i))
+            .collect(Collectors.toMap(DataColumnSidecar::getIndex, sidecar -> sidecar));
+    sidecars.values().stream()
+        .limit(64)
+        .forEach(sidecar -> custody.onNewValidatedDataColumnSidecar(sidecar, RemoteOrigin.RPC));
+
+    when(miscHelpersFulu.reconstructAllDataColumnSidecars(anyCollection()))
+        .thenReturn(sidecars.values().stream().toList());
+    stubTimeProvider.advanceTimeBySeconds(2);
+    stubAsyncRunner.executeDueActionsRepeatedly();
+
+    // still reconstructed and stored
+    verify(miscHelpersFulu).reconstructAllDataColumnSidecars(anyCollection());
     verify(delegate, times(128)).onNewValidatedDataColumnSidecar(any(), eq(RemoteOrigin.RECOVERED));
     verify(dataColumnSidecarPublisher, never()).accept(any(), any());
   }
@@ -631,6 +661,7 @@ public class DataColumnSidecarRecoveringCustodyTest {
             createCustodyGroupCountManager(
                 config.getNumberOfCustodyGroups(), config.getSamplesPerSlot()),
             dataColumnSidecarGossipValidator,
+            gossipValidationHelper,
             config.getNumberOfColumns(),
             config.getNumberOfCustodyGroups(),
             __ -> Duration.ofSeconds(2),
