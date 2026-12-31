@@ -215,7 +215,8 @@ public class ValidatorOptions {
       paramLabel = "<first:last|full>",
       description =
           "On a PQ network, the leaves the validators' leanXMSS keys are built over, as the"
-              + " network's keys were generated (eth2-val-tools pq-keys --xmss-leaves): always 0 to 2^n - 1",
+              + " network's keys were generated (eth2-val-tools pq-keys --xmss-leaves): always 0 to 2^n - 1."
+              + " An ERC-8519 keystore names its own, which this doesn't change.",
       converter = XmssLeavesConverter.class,
       showDefaultValue = Visibility.ALWAYS,
       arity = "1")
@@ -226,7 +227,8 @@ public class ValidatorOptions {
       paramLabel = "<first:last|full>",
       description =
           "On a PQ network, the slots the validators' VRF trees are built over, as the network's"
-              + " keys were generated (eth2-val-tools pq-keys --vrf-slots)",
+              + " keys were generated (eth2-val-tools pq-keys --vrf-slots). An ERC-8519 keystore names"
+              + " its own, which this doesn't change.",
       converter = PqKeyRangeConverter.class,
       showDefaultValue = Visibility.ALWAYS,
       arity = "1")

@@ -18,6 +18,8 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 /** Sizes of leanXMSS, the hash-based signature scheme. */
 public final class XmssConstants {
 
+  // A public key is the key's public parameter, then its tree's root
+  public static final int PUBLIC_PARAMETER_SIZE = 20;
   public static final int PUBLIC_KEY_SIZE = 40;
   public static final int SIGNATURE_SIZE = 2264;
   public static final int SEED_SIZE = 32;

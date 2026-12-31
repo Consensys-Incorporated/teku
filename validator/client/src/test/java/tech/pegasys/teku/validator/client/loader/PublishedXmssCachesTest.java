@@ -39,18 +39,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
-import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.xmss.Xmss;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 import tech.pegasys.teku.xmss.XmssSecretKey;
 import tech.pegasys.teku.xmss.XmssSigningKey;
 
-/** A network's published key caches: one record per account, over the network's leaves. */
+/** A network's published key caches: one record per account, all over the same leaves. */
 class PublishedXmssCachesTest {
 
   // Few leaves, so a key is quick to build
   private static final PqKeyRange LEAVES = PqKeyRange.of(0, 2047);
-  private static final PqKeyRanges RANGES = new PqKeyRanges(LEAVES, PqKeyRange.of(0, 1023));
   private static final int RECORD_SIZE = XmssSigningKey.cacheSize(LEAVES.first(), LEAVES.last());
   // Enough accounts for two blocks of records
   private static final int ACCOUNTS = PublishedXmssCaches.BLOCK_RECORDS + 3;
@@ -92,13 +90,13 @@ class PublishedXmssCachesTest {
   }
 
   @Test
-  void recordsAreTheSizeOfACacheOverTheNetworksLeaves() {
+  void recordsAreTheSizeOfACacheOverTheirLeaves() {
     assertThat(records.size()).isEqualTo(ACCOUNTS * RECORD_SIZE);
   }
 
   @Test
   void loadsEachAccountsKeyFromAFile() throws IOException {
-    final PublishedXmssCaches caches = new PublishedXmssCaches(file(records).toUri(), RANGES);
+    final PublishedXmssCaches caches = new PublishedXmssCaches(file(records).toUri());
 
     for (final int account : List.of(0, 1, ACCOUNTS - 1)) {
       assertLoads(caches, account);
@@ -110,57 +108,58 @@ class PublishedXmssCachesTest {
     final URI path = URI.create(file(records).toString());
     assertThat(path.getScheme()).isNull();
 
-    assertLoads(new PublishedXmssCaches(path, RANGES), 2);
+    assertLoads(new PublishedXmssCaches(path), 2);
   }
 
   @Test
   void refusesTheRecordOfAnotherAccount() throws IOException {
-    final PublishedXmssCaches caches = new PublishedXmssCaches(file(records).toUri(), RANGES);
+    final PublishedXmssCaches caches = new PublishedXmssCaches(file(records).toUri());
 
-    assertThat(caches.load(3, SECRET_KEYS.get(4), PUBLIC_KEYS.get(4))).isEmpty();
+    assertThat(caches.load(3, SECRET_KEYS.get(4), PUBLIC_KEYS.get(4), LEAVES)).isEmpty();
   }
 
   @Test
   void refusesARecordForAnotherPublicKey() throws IOException {
-    final PublishedXmssCaches caches = new PublishedXmssCaches(file(records).toUri(), RANGES);
+    final PublishedXmssCaches caches = new PublishedXmssCaches(file(records).toUri());
 
-    assertThat(caches.load(3, SECRET_KEYS.get(3), PUBLIC_KEYS.get(4))).isEmpty();
+    assertThat(caches.load(3, SECRET_KEYS.get(3), PUBLIC_KEYS.get(4), LEAVES)).isEmpty();
   }
 
   @Test
   void refusesAccountsBeyondTheFile() throws IOException {
-    final PublishedXmssCaches caches = new PublishedXmssCaches(file(records).toUri(), RANGES);
+    final PublishedXmssCaches caches = new PublishedXmssCaches(file(records).toUri());
 
-    assertThat(caches.load(ACCOUNTS, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0))).isEmpty();
-    assertThat(caches.load(-1, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0))).isEmpty();
+    assertThat(caches.load(ACCOUNTS, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0), LEAVES)).isEmpty();
+    assertThat(caches.load(-1, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0), LEAVES)).isEmpty();
     assertThat(
-            caches.load(PublishedXmssCaches.MAX_ACCOUNTS, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0)))
+            caches.load(
+                PublishedXmssCaches.MAX_ACCOUNTS, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0), LEAVES))
         .isEmpty();
   }
 
   @Test
   void refusesAFileThatIsNotWholeRecords() throws IOException {
     final PublishedXmssCaches caches =
-        new PublishedXmssCaches(file(records.slice(0, 4 * RECORD_SIZE + 1)).toUri(), RANGES);
+        new PublishedXmssCaches(file(records.slice(0, 4 * RECORD_SIZE + 1)).toUri());
 
-    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0))).isEmpty();
+    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0), LEAVES)).isEmpty();
   }
 
   @Test
   void refusesAMissingFile() {
     final PublishedXmssCaches caches =
-        new PublishedXmssCaches(tempDir.resolve("missing.xmss").toUri(), RANGES);
+        new PublishedXmssCaches(tempDir.resolve("missing.xmss").toUri());
 
-    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0))).isEmpty();
+    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0), LEAVES)).isEmpty();
   }
 
   @Test
   void refusesARecordOverOtherLeaves() throws IOException {
-    // One bottom tree, as the network's leaves have, so the record has their size
-    final PqKeyRange networkLeaves = PqKeyRange.of(0, 1023);
+    // One bottom tree, as the keystore's leaves have, so the record has their size
+    final PqKeyRange keystoreLeaves = PqKeyRange.of(0, 1023);
     final PqKeyRange otherLeaves = PqKeyRange.of(0, 511);
     assertThat(XmssSigningKey.cacheSize(otherLeaves.first(), otherLeaves.last()))
-        .isEqualTo(XmssSigningKey.cacheSize(networkLeaves.first(), networkLeaves.last()));
+        .isEqualTo(XmssSigningKey.cacheSize(keystoreLeaves.first(), keystoreLeaves.last()));
     final Bytes otherRecord;
     final XmssPublicKey otherPublicKey;
     try (XmssSigningKey key =
@@ -168,23 +167,22 @@ class PublishedXmssCachesTest {
       otherRecord = key.cacheToBytes();
       otherPublicKey = key.getPublicKey();
     }
-    final PublishedXmssCaches caches =
-        new PublishedXmssCaches(file(otherRecord).toUri(), RANGES.withXmssLeaves(networkLeaves));
+    final PublishedXmssCaches caches = new PublishedXmssCaches(file(otherRecord).toUri());
 
-    assertThat(caches.load(0, SECRET_KEYS.get(0), otherPublicKey)).isEmpty();
+    assertThat(caches.load(0, SECRET_KEYS.get(0), otherPublicKey, keystoreLeaves)).isEmpty();
   }
 
   @Test
   void refusesAnUnsupportedScheme() {
     final PublishedXmssCaches caches =
-        new PublishedXmssCaches(URI.create("ftp://localhost/keys.xmss"), RANGES);
+        new PublishedXmssCaches(URI.create("ftp://localhost/keys.xmss"));
 
-    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0))).isEmpty();
+    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0), LEAVES)).isEmpty();
   }
 
   @Test
   void loadsKeysOverHttpWithARequestPerBlockOfRecords() throws IOException {
-    final PublishedXmssCaches caches = new PublishedXmssCaches(serve(this::serveRange), RANGES);
+    final PublishedXmssCaches caches = new PublishedXmssCaches(serve(this::serveRange));
 
     for (int account = 0; account < 5; account++) {
       assertLoads(caches, account);
@@ -194,7 +192,7 @@ class PublishedXmssCachesTest {
     // The last block is short: the server sends the records the file has
     assertLoads(caches, ACCOUNTS - 1);
     assertThat(requests).hasValue(2);
-    assertThat(caches.load(ACCOUNTS, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0))).isEmpty();
+    assertThat(caches.load(ACCOUNTS, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0), LEAVES)).isEmpty();
   }
 
   @Test
@@ -209,20 +207,18 @@ class PublishedXmssCachesTest {
                   } else {
                     serveRange(exchange);
                   }
-                }),
-            RANGES);
+                }));
 
-    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0))).isEmpty();
+    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0), LEAVES)).isEmpty();
     assertLoads(caches, 1);
   }
 
   @Test
   void refusesAServerThatIgnoresTheRange() throws IOException {
     final PublishedXmssCaches caches =
-        new PublishedXmssCaches(
-            serve(exchange -> reply(exchange, 200, records, Optional.empty())), RANGES);
+        new PublishedXmssCaches(serve(exchange -> reply(exchange, 200, records, Optional.empty())));
 
-    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0))).isEmpty();
+    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0), LEAVES)).isEmpty();
   }
 
   @Test
@@ -230,14 +226,14 @@ class PublishedXmssCachesTest {
     // Records of another size don't fill the file to a whole number of ours
     final Bytes otherRecords = records.slice(0, records.size() - 1);
     final PublishedXmssCaches caches =
-        new PublishedXmssCaches(serve(exchange -> serveRange(exchange, otherRecords)), RANGES);
+        new PublishedXmssCaches(serve(exchange -> serveRange(exchange, otherRecords)));
 
-    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0))).isEmpty();
+    assertThat(caches.load(0, SECRET_KEYS.get(0), PUBLIC_KEYS.get(0), LEAVES)).isEmpty();
   }
 
   private void assertLoads(final PublishedXmssCaches caches, final int account) {
     final Optional<XmssSigningKey> key =
-        caches.load(account, SECRET_KEYS.get(account), PUBLIC_KEYS.get(account));
+        caches.load(account, SECRET_KEYS.get(account), PUBLIC_KEYS.get(account), LEAVES);
     assertThat(key).isPresent();
     try (XmssSigningKey loaded = key.get()) {
       assertThat(loaded.getPublicKey()).isEqualTo(PUBLIC_KEYS.get(account));

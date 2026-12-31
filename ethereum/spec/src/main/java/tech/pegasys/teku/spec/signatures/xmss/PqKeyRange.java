@@ -50,6 +50,11 @@ public record PqKeyRange(UInt64 first, UInt64 last) {
     return new PqKeyRange(UInt64.valueOf(first), UInt64.valueOf(last));
   }
 
+  /** The leaves or slots 0 to 2^{@code logLifetime} - 1, as an ERC-8519 keystore gives them. */
+  public static PqKeyRange ofLogLifetime(final int logLifetime) {
+    return of(0, (1L << logLifetime) - 1);
+  }
+
   /**
    * @throws IllegalArgumentException unless {@code value} is {@code first:last} or {@code full}
    */

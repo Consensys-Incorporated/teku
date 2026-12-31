@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -163,6 +164,30 @@ class XmssTest {
     try (XmssSigningKey shorter = Xmss.loadSigningKey(secretKey, firstLeaf, UInt64.valueOf(511))) {
       assertThat(shorter.getPublicKey()).isNotEqualTo(publicKey);
       assertThat(Xmss.verify(publicKey, message, shorter.sign(leafIndex, message))).isFalse();
+    }
+  }
+
+  @Test
+  void derivesThePublicParameterOfTheErc8519TestKey() {
+    assertThat(
+            Xmss.derivePublicParameter(
+                XmssSecretKey.fromBytes(
+                    Bytes32.fromHexString(
+                        "0xba3b36677abd2e43ea745ce0e5edb213f30ed7d9e57d12af13108bfca66f4143")),
+                UInt64.ZERO,
+                XmssConstants.MAX_LEAF_INDEX))
+        .isEqualTo(Bytes.fromHexString("0xa0269a5e0a6e89aa7d01e5b71fa2d2b1796734a0"));
+  }
+
+  @Test
+  void thePublicParameterStartsThePublicKeyOverTheSameLeaves() {
+    for (final long lastLeaf : List.of(0L, 1L, 31L)) {
+      final UInt64 last = UInt64.valueOf(lastLeaf);
+      assertThat(Xmss.derivePublicParameter(secretKey, UInt64.ZERO, last))
+          .isEqualTo(
+              Xmss.derivePublicKey(secretKey, UInt64.ZERO, last)
+                  .toBytes()
+                  .slice(0, XmssConstants.PUBLIC_PARAMETER_SIZE));
     }
   }
 

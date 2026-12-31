@@ -16,7 +16,6 @@ package tech.pegasys.teku.validator.client.loader;
 import java.net.URL;
 import java.util.List;
 import java.util.Optional;
-import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
@@ -52,20 +51,10 @@ public interface ValidatorSource {
     }
 
     /**
-     * The XMSS public key the validator's keystore names, which the key built from {@link
-     * #getPqSeeds()} must be. Present for a validator loaded from an ERC-8519 keystore, which has
-     * no BLS key.
+     * The validator's ERC-8519 keystore, whose keys those built from {@link #getPqSeeds()} must be.
+     * Such a validator has no BLS key.
      */
-    default Optional<Bytes> getXmssPublicKey() {
-      return Optional.empty();
-    }
-
-    /**
-     * The ERC-8517 account of the validator's keys, which locates its key in the network's
-     * published key caches. Present for a validator loaded from an ERC-8519 keystore with a
-     * validator account path.
-     */
-    default Optional<Long> getPqAccount() {
+    default Optional<PqKeystore> getPqKeystore() {
       return Optional.empty();
     }
   }

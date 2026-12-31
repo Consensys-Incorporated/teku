@@ -14,15 +14,24 @@
 package tech.pegasys.teku.xmss;
 
 import static com.google.common.base.Preconditions.checkArgument;
+import static java.nio.charset.StandardCharsets.US_ASCII;
 
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.ethereum.ethxmssvrf.EthXmssVrf;
 import org.ethereum.ethxmssvrf.EthXmssVrfException;
+import tech.pegasys.teku.infrastructure.crypto.Hash;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 
 /** leanXMSS signing and verification, through the eth-xmss-vrf bindings. */
 public final class Xmss {
+
+  // The input of a key's SHAKE256 is "leanXMSS", four zero bytes, its first and last leaves, the
+  // address of type KEYS, then the seed
+  private static final Bytes KEYS_DOMAIN =
+      Bytes.concatenate(Bytes.wrap("leanXMSS".getBytes(US_ASCII)), Bytes.wrap(new byte[4]));
+  private static final Bytes KEYS_ADDRESS =
+      Bytes.fromHexString("0x" + "00".repeat(9) + "09" + "00".repeat(12));
 
   private Xmss() {}
 
@@ -53,6 +62,23 @@ public final class Xmss {
     try (XmssSigningKey signingKey = loadSigningKey(secretKey, firstLeafIndex, lastLeafIndex)) {
       return signingKey.getPublicKey();
     }
+  }
+
+  /**
+   * Derives the public parameter of {@code secretKey} over a range of leaves, without building the
+   * key: the first {@value XmssConstants#PUBLIC_PARAMETER_SIZE} bytes of its public key.
+   */
+  public static Bytes derivePublicParameter(
+      final XmssSecretKey secretKey, final UInt64 firstLeafIndex, final UInt64 lastLeafIndex) {
+    checkLeafRange(firstLeafIndex, lastLeafIndex);
+    return Hash.shake256(
+        Bytes.concatenate(
+            KEYS_DOMAIN,
+            Bytes.ofUnsignedInt(firstLeafIndex.longValue()),
+            Bytes.ofUnsignedInt(lastLeafIndex.longValue()),
+            KEYS_ADDRESS,
+            secretKey.toBytes()),
+        XmssConstants.PUBLIC_PARAMETER_SIZE);
   }
 
   /**

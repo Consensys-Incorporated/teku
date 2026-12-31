@@ -45,6 +45,7 @@ import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
 import tech.pegasys.teku.bls.keystore.pq.Erc8517;
 import tech.pegasys.teku.bls.keystore.pq.Erc8517.AccountPath;
 import tech.pegasys.teku.bls.keystore.pq.Erc8519Keystore;
+import tech.pegasys.teku.bls.keystore.pq.Erc8519Keystore.VrfTree;
 import tech.pegasys.teku.bls.keystore.pq.PqValidatorSeeds;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.crypto.Hash;
@@ -54,12 +55,17 @@ import tech.pegasys.teku.service.serviceutils.layout.DataDirLayout;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.signatures.LocalSigner;
 import tech.pegasys.teku.spec.signatures.Signer;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.validator.api.KeyStoreFilesLocator;
 import tech.pegasys.teku.validator.client.ValidatorClientService;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeleteKeyResult;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.DeletionStatus;
 import tech.pegasys.teku.validator.client.restapi.apis.schema.PostKeyResult;
 import tech.pegasys.teku.validator.client.signer.NoBlsKeySigner;
+import tech.pegasys.teku.xmss.Xmss;
+import tech.pegasys.teku.xmss.XmssPublicKey;
+import tech.pegasys.teku.xmss.XmssSecretKey;
 
 public class LocalValidatorSource extends AbstractValidatorSource implements ValidatorSource {
   private static final Logger LOG = LogManager.getLogger();
@@ -220,7 +226,13 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
 
   private ValidatorProvider createErc8519ValidatorProvider(
       final Erc8519Keystore keystore, final Path keystorePath, final Path passwordPath) {
-    final Bytes xmssPublicKey = keystore.getKeys().publicKey();
+    if (keystore.getKeys().vrfTree().isEmpty()) {
+      throw new InvalidConfigurationException(
+          "Invalid keystore: " + keystorePath + ": its key is a builder's, not a validator's");
+    }
+    final PqKeystore pqKeystore =
+        pqKeystore(keystorePath, keystore, keystore.getKeys().vrfTree().get());
+    final Bytes xmssPublicKey = pqKeystore.publicKey().toBytes();
     final BLSPublicKey publicKey = placeholderBlsPublicKey(xmssPublicKey);
     final String password = loadPassword(passwordPath);
     LOG.info(
@@ -231,7 +243,22 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
         publicKey);
     localValidatorSourceMap.put(
         publicKey, new ActiveLocalValidatorSource(keystorePath, passwordPath));
-    return new Erc8519ValidatorProvider(keystore, keystorePath, publicKey, password, readOnly);
+    return new Erc8519ValidatorProvider(keystore, pqKeystore, publicKey, password, readOnly);
+  }
+
+  private static PqKeystore pqKeystore(
+      final Path file, final Erc8519Keystore keystore, final VrfTree vrfTree) {
+    return new PqKeystore(
+        file,
+        XmssPublicKey.fromBytes(keystore.getKeys().publicKey()),
+        vrfTree.root(),
+        new PqKeyRanges(
+            PqKeyRange.ofLogLifetime(keystore.getKeys().xmssLogLifetime()),
+            PqKeyRange.ofLogLifetime(vrfTree.logLifetime())),
+        // The published caches hold the first keys of each account
+        Erc8517.parseAccountPath(keystore.getPath())
+            .filter(path -> path.generation() == Erc8517.INITIAL_GENERATION)
+            .map(AccountPath::account));
   }
 
   /**
@@ -349,7 +376,7 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
   private class Erc8519ValidatorProvider implements ValidatorProvider {
 
     private final Erc8519Keystore keystore;
-    private final Path keystoreFile;
+    private final PqKeystore pqKeystore;
     private final BLSPublicKey publicKey;
     private final String password;
     private final boolean readOnly;
@@ -357,12 +384,12 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
 
     private Erc8519ValidatorProvider(
         final Erc8519Keystore keystore,
-        final Path keystoreFile,
+        final PqKeystore pqKeystore,
         final BLSPublicKey publicKey,
         final String password,
         final boolean readOnly) {
       this.keystore = keystore;
-      this.keystoreFile = keystoreFile;
+      this.pqKeystore = pqKeystore;
       this.publicKey = publicKey;
       this.password = password;
       this.readOnly = readOnly;
@@ -382,19 +409,33 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
     public Signer createSigner() {
       try {
         if (validatorKeystoreLockingEnabled) {
-          keystoreLocker.lockKeystore(keystoreFile);
+          keystoreLocker.lockKeystore(pqKeystore.file());
         }
         final long chainId = spec.getGenesisSpecConfig().getDepositChainId();
-        pqSeeds =
-            Optional.of(
-                keystore.decryptValidatorSeeds(
-                    password, chainId, !PUBLIC_NETWORK_CHAIN_IDS.contains(chainId)));
+        final PqValidatorSeeds seeds =
+            keystore.decryptValidatorSeeds(
+                password, chainId, !PUBLIC_NETWORK_CHAIN_IDS.contains(chainId));
+        checkPublicParameter(seeds);
+        pqSeeds = Optional.of(seeds);
       } catch (final KeyStoreValidationException e) {
-        keystoreLocker.unlockKeystore(keystoreFile);
+        keystoreLocker.unlockKeystore(pqKeystore.file());
         throw new InvalidConfigurationException(
-            "Failed to load keystore " + keystoreFile + ": " + e.getMessage(), e);
+            "Failed to load keystore " + pqKeystore.file() + ": " + e.getMessage(), e);
       }
-      return new NoBlsKeySigner("0x" + keystore.getKeys().publicKey().toUnprefixedHexString());
+      return new NoBlsKeySigner("0x" + pqKeystore.publicKey().toBytes().toUnprefixedHexString());
+    }
+
+    // The rest of the public key takes building the key or loading its cache, which would then be
+    // for nothing
+    private void checkPublicParameter(final PqValidatorSeeds seeds) {
+      final PqKeyRange leaves = pqKeystore.ranges().xmssLeaves();
+      final Bytes publicParameter =
+          Xmss.derivePublicParameter(
+              XmssSecretKey.fromBytes(seeds.xmssSeed()), leaves.first(), leaves.last());
+      if (!pqKeystore.publicKey().toBytes().commonPrefix(publicParameter).equals(publicParameter)) {
+        throw new KeyStoreValidationException(
+            "The public parameter of the ERC-8519 keystore's pubkey does not match its seed");
+      }
     }
 
     @Override
@@ -403,23 +444,15 @@ public class LocalValidatorSource extends AbstractValidatorSource implements Val
     }
 
     @Override
-    public Optional<Bytes> getXmssPublicKey() {
-      return Optional.of(keystore.getKeys().publicKey());
-    }
-
-    @Override
-    public Optional<Long> getPqAccount() {
-      // The published caches hold the first keys of each account
-      return Erc8517.parseAccountPath(keystore.getPath())
-          .filter(path -> path.generation() == Erc8517.INITIAL_GENERATION)
-          .map(AccountPath::account);
+    public Optional<PqKeystore> getPqKeystore() {
+      return Optional.of(pqKeystore);
     }
 
     @Override
     public String toString() {
       return MoreObjects.toStringHelper(this)
-          .add("keystoreFile", keystoreFile)
-          .add("xmssPublicKey", keystore.getKeys().publicKey())
+          .add("keystoreFile", pqKeystore.file())
+          .add("xmssPublicKey", pqKeystore.publicKey())
           .add("publicKey", publicKey)
           .toString();
     }

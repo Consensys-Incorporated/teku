@@ -268,6 +268,20 @@ class PqKeyFactoryTest {
   }
 
   @Test
+  void buildsTheKeysOverTheKeystoresRangesRatherThanTheConfiguredOnes() {
+    final XmssPublicKey publicKey = PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), PUBLISHED_RANGES);
+
+    // Built, then loaded from their local caches
+    for (int i = 0; i < 2; i++) {
+      final PqValidatorKeys keys = factory().create(blsPublicKey, seeds, keystore(0, publicKey));
+
+      assertThat(keys.xmssSigner().getPublicKey()).isEqualTo(publicKey);
+      assertThat(keys.vrfTree().getRoot())
+          .isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed(), PUBLISHED_RANGES));
+    }
+  }
+
+  @Test
   void savesTheVrfTreeAndLoadsItOnLaterStarts() throws Exception {
     final PqValidatorKeys first = factory().create(blsPublicKey, seeds);
     final Path cache = vrfCacheFile();
@@ -344,42 +358,37 @@ class PqKeyFactoryTest {
   @Test
   void loadsTheXmssKeyFromThePublishedCachesOnItsFirstStartAndLocallyAfter() throws Exception {
     final PublishedKeyFile published = publishKeyAt(1);
-    final PublishedXmssCaches caches =
-        spy(new PublishedXmssCaches(published.file().toUri(), PUBLISHED_RANGES));
-    final Optional<PqKeyFactory.PublishedKey> publishedKey =
-        Optional.of(new PqKeyFactory.PublishedKey(1, published.publicKey()));
+    final PublishedXmssCaches caches = spy(new PublishedXmssCaches(published.file().toUri()));
+    final Optional<PqKeystore> keystore = keystore(1, published.publicKey());
 
     final PqValidatorKeys first =
-        factory(PUBLISHED_RANGES, Optional.of(caches)).create(blsPublicKey, seeds, publishedKey);
+        factory(PUBLISHED_RANGES, Optional.of(caches)).create(blsPublicKey, seeds, keystore);
 
     assertThat(first.xmssSigner().getPublicKey()).isEqualTo(published.publicKey());
-    verify(caches).load(eq(1L), any(), eq(published.publicKey()));
+    verify(caches)
+        .load(eq(1L), any(), eq(published.publicKey()), eq(PUBLISHED_RANGES.xmssLeaves()));
     // Saved locally, as a built key is
     assertThat(Bytes.wrap(Files.readAllBytes(cacheFile())))
         .isEqualTo(Bytes.concatenate(published.publicKey().toBytes(), published.record()));
 
     final PqValidatorKeys second =
-        factory(PUBLISHED_RANGES, Optional.of(caches)).create(blsPublicKey, seeds, publishedKey);
+        factory(PUBLISHED_RANGES, Optional.of(caches)).create(blsPublicKey, seeds, keystore);
 
     assertThat(second.xmssSigner().getPublicKey()).isEqualTo(published.publicKey());
-    verify(caches, times(1)).load(anyLong(), any(), any());
+    verify(caches, times(1)).load(anyLong(), any(), any(), any());
   }
 
   @Test
   void buildsTheXmssKeyWhenThePublishedCacheIsNotOfIt() throws Exception {
     // The key is at account 1, but the keystore names account 0
     final PublishedKeyFile published = publishKeyAt(1);
-    final PublishedXmssCaches caches =
-        spy(new PublishedXmssCaches(published.file().toUri(), PUBLISHED_RANGES));
+    final PublishedXmssCaches caches = spy(new PublishedXmssCaches(published.file().toUri()));
 
     final PqValidatorKeys keys =
         factory(PUBLISHED_RANGES, Optional.of(caches))
-            .create(
-                blsPublicKey,
-                seeds,
-                Optional.of(new PqKeyFactory.PublishedKey(0, published.publicKey())));
+            .create(blsPublicKey, seeds, keystore(0, published.publicKey()));
 
-    verify(caches).load(eq(0L), any(), any());
+    verify(caches).load(eq(0L), any(), any(), any());
     assertThat(keys.xmssSigner().getPublicKey())
         .isEqualTo(published.publicKey())
         .isEqualTo(PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), PUBLISHED_RANGES));
@@ -389,15 +398,14 @@ class PqKeyFactoryTest {
   @Test
   void ignoresThePublishedCachesForAKeyWithoutAnAccount() throws Exception {
     final PublishedKeyFile published = publishKeyAt(0);
-    final PublishedXmssCaches caches =
-        spy(new PublishedXmssCaches(published.file().toUri(), PUBLISHED_RANGES));
+    final PublishedXmssCaches caches = spy(new PublishedXmssCaches(published.file().toUri()));
 
     try (LogCaptor logCaptor = LogCaptor.forClass(PqKeyFactory.class)) {
       final PqKeyFactory factory = factory(PUBLISHED_RANGES, Optional.of(caches));
       final PqValidatorKeys keys = factory.create(blsPublicKey, seeds);
       factory.create(dataStructureUtil.randomPublicKey(), seeds);
 
-      verify(caches, never()).load(anyLong(), any(), any());
+      verify(caches, never()).load(anyLong(), any(), any(), any());
       assertThat(keys.xmssSigner().getPublicKey()).isEqualTo(published.publicKey());
       // Once, not for each of the node's keys
       assertThat(logCaptor.getWarnLogs())
@@ -411,15 +419,10 @@ class PqKeyFactoryTest {
   void logsWhereTheXmssKeysCameFrom() throws Exception {
     final PublishedKeyFile published = publishKeyAt(0);
     final PqKeyFactory factory =
-        factory(
-            PUBLISHED_RANGES,
-            Optional.of(new PublishedXmssCaches(published.file().toUri(), PUBLISHED_RANGES)));
+        factory(PUBLISHED_RANGES, Optional.of(new PublishedXmssCaches(published.file().toUri())));
     // From the published caches, then the local cache twice, then built as it has no account
     for (int i = 0; i < 3; i++) {
-      factory.create(
-          blsPublicKey,
-          seeds,
-          Optional.of(new PqKeyFactory.PublishedKey(0, published.publicKey())));
+      factory.create(blsPublicKey, seeds, keystore(0, published.publicKey()));
     }
     factory.create(dataStructureUtil.randomPublicKey(), seeds);
 
@@ -497,6 +500,16 @@ class PqKeyFactoryTest {
 
   private static PqValidatorSeeds seedsOf(final BLSKeyPair keyPair) {
     return PqValidatorSeeds.deriveFromBlsSecretKey(keyPair.getSecretKey().toBytes());
+  }
+
+  private Optional<PqKeystore> keystore(final long account, final XmssPublicKey publicKey) {
+    return Optional.of(
+        new PqKeystore(
+            Path.of("keystore.json"),
+            publicKey,
+            PqDerivedKeys.vrfRoot(seeds.vrfSeed(), PUBLISHED_RANGES),
+            PUBLISHED_RANGES,
+            Optional.of(account)));
   }
 
   private record PublishedKeyFile(Path file, XmssPublicKey publicKey, Bytes record) {}

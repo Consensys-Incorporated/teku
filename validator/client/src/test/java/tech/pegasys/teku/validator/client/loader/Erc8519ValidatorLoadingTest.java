@@ -36,6 +36,7 @@ import java.util.UUID;
 import org.apache.commons.lang3.tuple.Pair;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.MutableBytes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -66,9 +67,7 @@ import tech.pegasys.teku.validator.api.KeyStoreFilesLocator;
 import tech.pegasys.teku.validator.client.PqValidatorKeys;
 import tech.pegasys.teku.validator.client.Validator;
 import tech.pegasys.teku.validator.client.loader.ValidatorSource.ValidatorProvider;
-import tech.pegasys.teku.xmss.Xmss;
 import tech.pegasys.teku.xmss.XmssPublicKey;
-import tech.pegasys.teku.xmss.XmssSecretKey;
 import tech.pegasys.teku.xmss.XmssSigningKey;
 
 /**
@@ -77,6 +76,8 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
  */
 class Erc8519ValidatorLoadingTest {
   private static final String PASSWORD = "testpassword";
+  // Chain ID 5 is the minimal configuration's
+  private static final String PATH = "m/5326/3600/5/0/0/0";
 
   private final Spec spec = TestSpecFactory.createMinimalPq();
   private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
@@ -86,7 +87,14 @@ class Erc8519ValidatorLoadingTest {
   private final Bytes32 accountSeed = dataStructureUtil.randomBytes32();
   private final PqValidatorSeeds seeds = Erc8517.validatorSeeds(accountSeed);
   private final long chainId = spec.getGenesisSpecConfig().getDepositChainId();
-  private final Bytes vrfRoot = dataStructureUtil.randomBytes(40);
+  // Not the ranges --xmss-leaves and --vrf-slots have by default
+  private static final PqKeyRanges RANGES =
+      new PqKeyRanges(PqKeyRange.ofLogLifetime(11), PqKeyRange.ofLogLifetime(4));
+  private final Bytes xmssPublicKey =
+      PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), RANGES).toBytes();
+  private final Bytes vrfRoot = PqDerivedKeys.vrfRoot(seeds.vrfSeed(), RANGES);
+  private final Keys keys =
+      new Keys(chainId, xmssPublicKey, 11, Optional.of(new VrfTree(vrfRoot, 4)));
 
   @TempDir Path keysDir;
   @TempDir Path cacheDir;
@@ -113,28 +121,8 @@ class Erc8519ValidatorLoadingTest {
   }
 
   @Test
-  void theToolsAccountSeedGivesItsXmssKey() {
-    // eth2-val-tools' erc8519_test.go: the key of its account seed over the leaves 0:15, made
-    // with leanVM 0.25
-    final PqValidatorSeeds toolSeeds =
-        Erc8517.validatorSeeds(
-            Bytes32.fromHexString(
-                "78897286a417216b2c8fed7023496767bff03e25ce194c3c8123ab1a93feaed1"));
-
-    assertThat(
-            Xmss.derivePublicKey(
-                    XmssSecretKey.fromBytes(toolSeeds.xmssSeed()), UInt64.ZERO, UInt64.valueOf(15))
-                .toBytes())
-        .isEqualTo(
-            Bytes.fromHexString(
-                "2800e8e0ff40c6fe75454b44d343a50f126e1d06a7bf79c61f70c4fa58f1ada34499a949a72a7b58"));
-  }
-
-  @Test
   void loadsAKeystoreAsAPqValidatorWithoutABlsKey() throws Exception {
-    final Bytes xmssPublicKey =
-        PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), PqKeyRanges.DEFAULT).toBytes();
-    final Path keystore = writeKeystore(xmssPublicKey);
+    final Path keystore = writeKeystore(keys, PATH);
 
     final Validator validator = loadValidator(Optional.of(pqKeyFactory()));
 
@@ -142,8 +130,7 @@ class Erc8519ValidatorLoadingTest {
     assertThat(validator.getPublicKey()).isEqualTo(placeholder);
     final PqValidatorKeys pqKeys = validator.getPqKeys().orElseThrow();
     assertThat(pqKeys.xmssSigner().getPublicKey().toBytes()).isEqualTo(xmssPublicKey);
-    assertThat(pqKeys.vrfTree().getRoot())
-        .isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed(), PqKeyRanges.DEFAULT));
+    assertThat(pqKeys.vrfTree().getRoot()).isEqualTo(vrfRoot);
     assertThat(validator.getSigner().isLocal()).isTrue();
     assertThatSafeFuture(
             validator
@@ -168,68 +155,99 @@ class Erc8519ValidatorLoadingTest {
   }
 
   @Test
-  void refusesAKeystoreOverOtherLeaves() throws Exception {
-    // The key of the same seed over the tool's default leaves, not the devnet's
-    final Bytes otherLeavesKey =
-        Xmss.derivePublicKey(
-                XmssSecretKey.fromBytes(seeds.xmssSeed()), UInt64.ZERO, UInt64.valueOf(15))
-            .toBytes();
-    writeKeystore(otherLeavesKey);
+  void loadsTheErcsPrunedValidator() throws Exception {
+    // ERC-8519's test case: the account seed 0x11.., over the leaves 0 to 3 and the slots 0 to 7
+    final long devnet = 12345;
+    final Spec devnetSpec =
+        TestSpecFactory.createMinimalPq(builder -> builder.depositChainId(devnet));
+    final Keys ercKeys =
+        new Keys(
+            devnet,
+            Bytes.fromHexString(
+                "0xe286c0b665d14c236e86e5bb44eecb2d059c40fb31264802dba2ecbe51cb73385e36bc95a8d91b54"),
+            2,
+            Optional.of(
+                new VrfTree(
+                    Bytes.fromHexString(
+                        "0x365fafdde7525be731d78ac0bfdafb8cb593515d31a6052319eda46c5613efdb41fd9cb5c8cf4654"),
+                    3)));
+    writeKeystore(Bytes32.repeat((byte) 0x11), ercKeys, "");
+
+    final PqValidatorKeys pqKeys =
+        loadValidator(validatorSource(devnetSpec), Optional.of(pqKeyFactory()))
+            .getPqKeys()
+            .orElseThrow();
+
+    assertThat(pqKeys.xmssSigner().getPublicKey().toBytes()).isEqualTo(ercKeys.publicKey());
+    assertThat(pqKeys.vrfTree().getRoot()).isEqualTo(ercKeys.vrfTree().orElseThrow().root());
+  }
+
+  @Test
+  void refusesAPublicParameterThatIsNotItsSeeds() throws Exception {
+    // The leaves are part of the public parameter
+    final Path keystore = writeKeystore(new Keys(chainId, xmssPublicKey, 12, keys.vrfTree()), PATH);
+    final ValidatorProvider provider = validatorSource.getAvailableValidators().getFirst();
+
+    assertThatThrownBy(provider::createSigner)
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessage(
+            "Failed to load keystore "
+                + keystore
+                + ": The public parameter of the ERC-8519 keystore's pubkey does not match its"
+                + " seed");
+    verify(keystoreLocker).unlockKeystore(keystore);
+  }
+
+  @Test
+  void refusesAPublicKeyWhoseRootIsNotItsSeeds() throws Exception {
+    final MutableBytes otherRoot = xmssPublicKey.mutableCopy();
+    otherRoot.set(39, (byte) (otherRoot.get(39) ^ 1));
+    writeKeystore(new Keys(chainId, otherRoot, 11, keys.vrfTree()), PATH);
 
     assertThatThrownBy(() -> loadValidator(Optional.of(pqKeyFactory())))
         .isInstanceOf(InvalidConfigurationException.class)
-        .hasMessageContaining("over the leaves 0:65535, which Teku signs with")
-        .hasMessageContaining("Set --xmss-leaves")
-        .hasMessageContaining(otherLeavesKey.toHexString());
+        .hasMessageContaining("gives the leanXMSS public key " + xmssPublicKey)
+        .hasMessageContaining("not its pubkey " + otherRoot);
   }
 
   @Test
-  void loadsAKeystoreOverTheConfiguredRanges() throws Exception {
-    // As pq-keys --xmss-leaves 0:15 --vrf-slots 0:15 writes it, the ranges of the tool's test
-    final PqKeyRanges toolRanges = new PqKeyRanges(PqKeyRange.of(0, 15), PqKeyRange.of(0, 15));
-    final Bytes xmssPublicKey = PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), toolRanges).toBytes();
-    writeKeystore(xmssPublicKey);
+  void refusesAVrfRootThatIsNotItsSeeds() throws Exception {
+    // The root of the slots 0 to 15, in a keystore of the slots 0 to 31
+    writeKeystore(new Keys(chainId, xmssPublicKey, 11, Optional.of(new VrfTree(vrfRoot, 5))), PATH);
 
-    final Validator validator = loadValidator(Optional.of(pqKeyFactory(toolRanges)));
-
-    final PqValidatorKeys pqKeys = validator.getPqKeys().orElseThrow();
-    assertThat(pqKeys.xmssSigner().getPublicKey().toBytes()).isEqualTo(xmssPublicKey);
-    assertThat(pqKeys.vrfTree().getRoot())
-        .isEqualTo(PqDerivedKeys.vrfRoot(seeds.vrfSeed(), toolRanges));
-  }
-
-  @Test
-  void namesTheConfiguredLeavesWhenTheKeystoreIsOverOthers() throws Exception {
-    final Bytes defaultLeavesKey =
-        PqDerivedKeys.xmssPublicKey(seeds.xmssSeed(), PqKeyRanges.DEFAULT).toBytes();
-    writeKeystore(defaultLeavesKey);
-    final PqKeyRanges otherRanges = PqKeyRanges.DEFAULT.withXmssLeaves(PqKeyRange.of(0, 15));
-
-    assertThatThrownBy(() -> loadValidator(Optional.of(pqKeyFactory(otherRanges))))
+    assertThatThrownBy(() -> loadValidator(Optional.of(pqKeyFactory())))
         .isInstanceOf(InvalidConfigurationException.class)
-        .hasMessageContaining("over the leaves 0:15, which Teku signs with");
+        .hasMessageContaining("and the VRF root ")
+        .hasMessageEndingWith("and vrf_root " + vrfRoot);
+  }
+
+  @Test
+  void refusesABuildersKeystore() throws Exception {
+    final Path keystore = writeKeystore(new Keys(chainId, xmssPublicKey, 11, Optional.empty()), "");
+
+    assertThatThrownBy(validatorSource::getAvailableValidators)
+        .isInstanceOf(InvalidConfigurationException.class)
+        .hasMessage(
+            "Invalid keystore: " + keystore + ": its key is a builder's, not a validator's");
   }
 
   @Test
   void loadsTheKeyOfTheKeystoresAccountFromThePublishedCaches() throws Exception {
-    final PqKeyRanges ranges = new PqKeyRanges(PqKeyRange.of(0, 2047), PqKeyRange.of(0, 15));
     final List<Bytes> records = new ArrayList<>();
     // Accounts 0 and 1 are other keys'
     for (int account = 0; account < 2; account++) {
       try (XmssSigningKey other =
-          PqDerivedKeys.buildXmssKey(dataStructureUtil.randomBytes32(), ranges)) {
+          PqDerivedKeys.buildXmssKey(dataStructureUtil.randomBytes32(), RANGES)) {
         records.add(other.cacheToBytes());
       }
     }
-    final Bytes xmssPublicKey;
-    try (XmssSigningKey key = PqDerivedKeys.buildXmssKey(seeds.xmssSeed(), ranges)) {
-      xmssPublicKey = key.getPublicKey().toBytes();
+    try (XmssSigningKey key = PqDerivedKeys.buildXmssKey(seeds.xmssSeed(), RANGES)) {
       records.add(key.cacheToBytes());
     }
     final Path published = publishedDir.resolve("keys.xmss");
     Files.write(published, Bytes.concatenate(records).toArrayUnsafe());
-    final PublishedXmssCaches caches = spy(new PublishedXmssCaches(published.toUri(), ranges));
-    writeKeystore(xmssPublicKey, "m/5326/3600/5/0/2/0");
+    final PublishedXmssCaches caches = spy(new PublishedXmssCaches(published.toUri()));
+    writeKeystore(keys, "m/5326/3600/5/0/2/0");
 
     final Validator validator =
         loadValidator(
@@ -241,18 +259,18 @@ class Erc8519ValidatorLoadingTest {
                     cacheDir,
                     SYNC_RUNNER,
                     Optional.of(caches),
-                    ranges,
+                    PqKeyRanges.DEFAULT,
                     PqDerivedKeys::buildXmssKey)));
 
-    verify(caches).load(eq(2L), any(), eq(XmssPublicKey.fromBytes(xmssPublicKey)));
+    verify(caches)
+        .load(eq(2L), any(), eq(XmssPublicKey.fromBytes(xmssPublicKey)), eq(RANGES.xmssLeaves()));
     assertThat(validator.getPqKeys().orElseThrow().xmssSigner().getPublicKey().toBytes())
         .isEqualTo(xmssPublicKey);
   }
 
   @Test
   void refusesAKeystoreOffAPqNetwork() throws Exception {
-    final Bytes xmssPublicKey = dataStructureUtil.randomBytes(40);
-    writeKeystore(xmssPublicKey);
+    writeKeystore(keys, PATH);
 
     assertThatThrownBy(() -> loadValidator(Optional.empty()))
         .isInstanceOf(InvalidConfigurationException.class)
@@ -261,7 +279,7 @@ class Erc8519ValidatorLoadingTest {
 
   @Test
   void refusesAWrongPassword() throws Exception {
-    final Path keystore = writeKeystore(dataStructureUtil.randomBytes(40));
+    final Path keystore = writeKeystore(keys, PATH);
     Files.writeString(passwordFile(keystore), "wrongpassword");
     final ValidatorProvider provider = validatorSource.getAvailableValidators().getFirst();
 
@@ -276,7 +294,7 @@ class Erc8519ValidatorLoadingTest {
 
   @Test
   void refusesAKeystoreItCannotDecrypt() throws Exception {
-    final Path keystore = writeKeystore(dataStructureUtil.randomBytes(40));
+    final Path keystore = writeKeystore(keys, PATH);
     Files.writeString(
         keystore, Files.readString(keystore).replace("aes-256-ctr", "aes-128-ctr"), UTF_8);
 
@@ -291,7 +309,7 @@ class Erc8519ValidatorLoadingTest {
 
   @Test
   void refusesAKeystoreOfAnotherNetwork() throws Exception {
-    writeKeystore(dataStructureUtil.randomBytes(40));
+    writeKeystore(keys, PATH);
     final long otherChainId = chainId + 1;
     final ValidatorProvider provider =
         validatorSource(
@@ -308,10 +326,7 @@ class Erc8519ValidatorLoadingTest {
   @Test
   void refusesPrunedKeysOnAPublicNetwork() throws Exception {
     final long mainnet = 1;
-    writeKeystore(
-        new Keys(
-            mainnet, dataStructureUtil.randomBytes(40), 16, Optional.of(new VrfTree(vrfRoot, 20))),
-        "");
+    writeKeystore(new Keys(mainnet, xmssPublicKey, 11, keys.vrfTree()), "");
     final ValidatorProvider provider =
         validatorSource(TestSpecFactory.createMinimalPq(builder -> builder.depositChainId(mainnet)))
             .getAvailableValidators()
@@ -332,6 +347,11 @@ class Erc8519ValidatorLoadingTest {
   }
 
   private Validator loadValidator(final Optional<PqKeyFactory> pqKeyFactory) {
+    return loadValidator(validatorSource, pqKeyFactory);
+  }
+
+  private static Validator loadValidator(
+      final ValidatorSource validatorSource, final Optional<PqKeyFactory> pqKeyFactory) {
     final ValidatorProvider provider = validatorSource.getAvailableValidators().getFirst();
     final OwnedValidators ownedValidators = new OwnedValidators();
     MultithreadedValidatorLoader.loadValidators(
@@ -346,25 +366,22 @@ class Erc8519ValidatorLoadingTest {
   }
 
   private PqKeyFactory pqKeyFactory() {
-    return pqKeyFactory(PqKeyRanges.DEFAULT);
-  }
-
-  private PqKeyFactory pqKeyFactory(final PqKeyRanges ranges) {
     return new PqKeyFactory(
-        spec, mock(SlashingProtector.class), leafCounters, cacheDir, SYNC_RUNNER, ranges);
+        spec,
+        mock(SlashingProtector.class),
+        leafCounters,
+        cacheDir,
+        SYNC_RUNNER,
+        PqKeyRanges.DEFAULT);
   }
 
-  private Path writeKeystore(final Bytes xmssPublicKey) throws Exception {
-    return writeKeystore(xmssPublicKey, "m/5326/3600/5/0/0/0");
-  }
-
-  private Path writeKeystore(final Bytes xmssPublicKey, final String path) throws Exception {
-    return writeKeystore(
-        new Keys(chainId, xmssPublicKey, 16, Optional.of(new VrfTree(vrfRoot, 20))), path);
+  private Path writeKeystore(final Keys keys, final String path) throws Exception {
+    return writeKeystore(accountSeed, keys, path);
   }
 
   // As pq-keys writes them: 0x<pubkey>.json, and its password with a line ending
-  private Path writeKeystore(final Keys keys, final String path) throws Exception {
+  private Path writeKeystore(final Bytes32 accountSeed, final Keys keys, final String path)
+      throws Exception {
     final Path keystore = keysDir.resolve(keys.publicKey().toHexString() + ".json");
     Files.writeString(
         keystore,

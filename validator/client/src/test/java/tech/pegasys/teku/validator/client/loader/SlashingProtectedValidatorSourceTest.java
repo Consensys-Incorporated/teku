@@ -24,7 +24,6 @@ import java.net.URL;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
-import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSPublicKey;
 import tech.pegasys.teku.bls.keystore.model.KeyStoreData;
@@ -80,18 +79,16 @@ public class SlashingProtectedValidatorSourceTest {
         mock(ValidatorSource.ValidatorProvider.class);
     final PqValidatorSeeds seeds =
         new PqValidatorSeeds(dataStructureUtil.randomBytes32(), dataStructureUtil.randomBytes32());
-    final Bytes xmssPublicKey = dataStructureUtil.randomBytes(40);
+    final PqKeystore keystore = mock(PqKeystore.class);
     when(provider.getPqSeeds()).thenReturn(Optional.of(seeds));
-    when(provider.getXmssPublicKey()).thenReturn(Optional.of(xmssPublicKey));
-    when(provider.getPqAccount()).thenReturn(Optional.of(7L));
+    when(provider.getPqKeystore()).thenReturn(Optional.of(keystore));
     doReturn(List.of(provider)).when(delegate).getAvailableValidators();
 
     final ValidatorSource.ValidatorProvider result =
         validatorSource.getAvailableValidators().getFirst();
 
     assertThat(result.getPqSeeds()).contains(seeds);
-    assertThat(result.getXmssPublicKey()).contains(xmssPublicKey);
-    assertThat(result.getPqAccount()).contains(7L);
+    assertThat(result.getPqKeystore()).containsSame(keystore);
   }
 
   @Test

@@ -13,7 +13,6 @@
 
 package tech.pegasys.teku.validator.client.loader;
 
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
@@ -35,8 +34,7 @@ import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
-import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
-import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
 import tech.pegasys.teku.xmss.Xmss;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 import tech.pegasys.teku.xmss.XmssSecretKey;
@@ -46,8 +44,8 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
  * A network's pregenerated leanXMSS key caches ({@code --xmss-cache-url}, ethereum-package {@code
  * xmss_cache_url}), which save a node building each key on its first start: over 2^20 leaves that
  * takes about 37 seconds of CPU time a key. The file holds one {@link XmssSigningKey#cacheToBytes()
- * cache} per account of the keys' mnemonic, in account order, each of the size of a cache over the
- * network's leaves (2,568 bytes over 2^20). An ERC-8519 keystore's path names its account, and only
+ * cache} per account of the keys' mnemonic, in account order, all over the same leaves and so of
+ * one size (2,568 bytes over 2^20). An ERC-8519 keystore names its account and its leaves, and only
  * that account's record is read.
  *
  * <p>A record only loads for the seed and public key of its key, and the public key is the
@@ -75,28 +73,23 @@ class PublishedXmssCaches {
   private static final Pattern CONTENT_RANGE = Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)");
 
   private final URI source;
-  private final PqKeyRanges ranges;
-  private final int recordSize;
   private final AtomicBoolean loggedFailure = new AtomicBoolean();
   // Concurrent loads of one block wait for a single request. A failed request isn't kept, so the
   // next key in its block tries again.
-  private final LoadingCache<Long, Bytes> httpBlocks =
+  private final LoadingCache<Block, Bytes> httpBlocks =
       CacheBuilder.newBuilder()
           .maximumSize(MAX_CACHED_BLOCKS)
           .softValues()
           .build(
               new CacheLoader<>() {
                 @Override
-                public Bytes load(final Long block) throws IOException {
+                public Bytes load(final Block block) throws IOException {
                   return readHttpBlock(block);
                 }
               });
 
-  PublishedXmssCaches(final URI source, final PqKeyRanges ranges) {
+  PublishedXmssCaches(final URI source) {
     this.source = source;
-    this.ranges = ranges;
-    this.recordSize =
-        XmssSigningKey.cacheSize(ranges.xmssLeaves().first(), ranges.xmssLeaves().last());
   }
 
   URI getSource() {
@@ -105,13 +98,16 @@ class PublishedXmssCaches {
 
   /**
    * The key of {@code account} loaded from its record, or empty if the record can't be read, isn't
-   * of {@code secretKey} and {@code publicKey}, or isn't over the network's leaves (each logged).
+   * of {@code secretKey} and {@code publicKey}, or isn't over {@code leaves} (each logged).
    */
   Optional<XmssSigningKey> load(
-      final long account, final XmssSecretKey secretKey, final XmssPublicKey publicKey) {
+      final long account,
+      final XmssSecretKey secretKey,
+      final XmssPublicKey publicKey,
+      final PqKeyRange leaves) {
     final Bytes record;
     try {
-      record = readRecord(account);
+      record = readRecord(account, XmssSigningKey.cacheSize(leaves.first(), leaves.last()));
     } catch (final IOException | RuntimeException e) {
       logFailure(
           "Unable to read the pregenerated leanXMSS key cache of account {} (key {}) from {}: {}",
@@ -129,10 +125,11 @@ class PublishedXmssCaches {
           account,
           source,
           publicKey,
-          ranges.xmssLeaves());
+          leaves);
       return Optional.empty();
     }
-    if (!PqDerivedKeys.isOverXmssLeaves(key.get(), ranges)) {
+    if (!key.get().getFirstLeafIndex().equals(leaves.first())
+        || !key.get().getLastLeafIndex().equals(leaves.last())) {
       // The record has our size, so this is a range of as many bottom trees: refuse it
       logFailure(
           "The pregenerated leanXMSS key cache of account {} from {} is over the leaves {}:{}, not"
@@ -141,7 +138,7 @@ class PublishedXmssCaches {
           source,
           key.get().getFirstLeafIndex(),
           key.get().getLastLeafIndex(),
-          ranges.xmssLeaves());
+          leaves);
       key.get().close();
       return Optional.empty();
     }
@@ -159,28 +156,29 @@ class PublishedXmssCaches {
     }
   }
 
-  @VisibleForTesting
-  Bytes readRecord(final long account) throws IOException {
+  private Bytes readRecord(final long account, final int recordSize) throws IOException {
     if (account < 0 || account >= MAX_ACCOUNTS) {
       throw new IOException("account " + account + " is beyond the " + MAX_ACCOUNTS + " read");
     }
     final String scheme = Optional.ofNullable(source.getScheme()).orElse("file");
     return switch (scheme) {
-      case "http", "https" -> readHttpRecord(account);
+      case "http", "https" -> readHttpRecord(account, recordSize);
       case "file" ->
           readFileRecord(
               Path.of(source.getScheme() == null ? source.toString() : source.getPath()),
-              account * recordSize);
+              account * recordSize,
+              recordSize);
       default -> throw new IOException("unsupported URL scheme " + scheme);
     };
   }
 
-  private Bytes readFileRecord(final Path path, final long start) throws IOException {
+  private static Bytes readFileRecord(final Path path, final long start, final int recordSize)
+      throws IOException {
     if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
       throw new IOException("not a regular file");
     }
     try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "r")) {
-      if (!isValidLength(file.length(), start)) {
+      if (!isValidLength(file.length(), start, recordSize)) {
         throw new IOException(
             "no record of " + recordSize + " bytes at offset " + start + " of " + file.length());
       }
@@ -191,10 +189,10 @@ class PublishedXmssCaches {
     }
   }
 
-  private Bytes readHttpRecord(final long account) throws IOException {
+  private Bytes readHttpRecord(final long account, final int recordSize) throws IOException {
     final Bytes block;
     try {
-      block = httpBlocks.get(account / BLOCK_RECORDS);
+      block = httpBlocks.get(new Block(account / BLOCK_RECORDS, recordSize));
     } catch (final ExecutionException | UncheckedExecutionException e) {
       throw e.getCause() instanceof IOException cause ? cause : new IOException(e.getCause());
     }
@@ -206,12 +204,15 @@ class PublishedXmssCaches {
     return block.slice(offset, recordSize).copy();
   }
 
+  private record Block(long index, int recordSize) {}
+
   /**
    * Reads the records of {@code block}, or as many as the file has: a server answers a range that
    * runs past the end of the file with the part that doesn't.
    */
-  private Bytes readHttpBlock(final long block) throws IOException {
-    final long start = block * BLOCK_RECORDS * recordSize;
+  private Bytes readHttpBlock(final Block block) throws IOException {
+    final int recordSize = block.recordSize();
+    final long start = block.index() * BLOCK_RECORDS * recordSize;
     final long requestedEnd =
         Math.min(start + (long) BLOCK_RECORDS * recordSize, MAX_ACCOUNTS * recordSize) - 1;
     final URLConnection connection = source.toURL().openConnection();
@@ -235,14 +236,14 @@ class PublishedXmssCaches {
       final long length = Long.parseLong(range.group(3));
       final long end = Long.parseLong(range.group(2));
       if (Long.parseLong(range.group(1)) != start
-          || !isValidLength(length, start)
+          || !isValidLength(length, start, recordSize)
           || end != Math.min(requestedEnd, length - 1)) {
         throw new IOException(
             "unexpected Content-Range "
                 + range.group()
                 + " for records of "
                 + recordSize
-                + " bytes; are --xmss-leaves those of the file?");
+                + " bytes; are the keystores' keys over the leaves of the file's?");
       }
       final int size = Math.toIntExact(end - start + 1);
       try (InputStream in = http.getInputStream()) {
@@ -258,7 +259,7 @@ class PublishedXmssCaches {
   }
 
   // A file of whole records, with one at start
-  private boolean isValidLength(final long length, final long start) {
+  private static boolean isValidLength(final long length, final long start, final int recordSize) {
     return length >= start + recordSize && length % recordSize == 0;
   }
 }

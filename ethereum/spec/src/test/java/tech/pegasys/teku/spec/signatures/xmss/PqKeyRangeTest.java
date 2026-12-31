@@ -40,6 +40,13 @@ class PqKeyRangeTest {
   }
 
   @Test
+  void coversTheLeavesOfALogLifetime() {
+    assertThat(PqKeyRange.ofLogLifetime(0)).isEqualTo(PqKeyRange.of(0, 0));
+    assertThat(PqKeyRange.ofLogLifetime(20)).isEqualTo(PqKeyRange.of(0, 1_048_575));
+    assertThat(PqKeyRange.ofLogLifetime(32)).isEqualTo(PqKeyRange.parse("full"));
+  }
+
+  @Test
   void writesWhatItParses() {
     assertThat(PqKeyRange.parse("16:65535")).hasToString("16:65535");
     assertThat(PqKeyRanges.DEFAULT.xmssLeaves()).hasToString("0:65535");

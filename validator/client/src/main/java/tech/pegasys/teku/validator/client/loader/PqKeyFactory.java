@@ -39,6 +39,7 @@ import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.signatures.SlashingProtector;
 import tech.pegasys.teku.spec.signatures.xmss.LocalXmssSigner;
 import tech.pegasys.teku.spec.signatures.xmss.PqDerivedKeys;
+import tech.pegasys.teku.spec.signatures.xmss.PqKeyRange;
 import tech.pegasys.teku.spec.signatures.xmss.PqKeyRanges;
 import tech.pegasys.teku.spec.signatures.xmss.SlashingProtectedXmssSigner;
 import tech.pegasys.teku.spec.signatures.xmss.XmssLeafCounters;
@@ -52,14 +53,14 @@ import tech.pegasys.teku.xmss.XmssSecretKey;
 import tech.pegasys.teku.xmss.XmssSigningKey;
 
 /**
- * Builds a validator's PQ keys from its seeds over the network's ranges ({@code --xmss-leaves},
- * {@code --vrf-slots}). The XMSS key's tree is saved in {@code <cache directory>/<BLS public
- * key>.xmss-cache}, its public key then the tree, and loaded from there on later starts unless it
- * is over other leaves. On a first start, a key from an ERC-8519 keystore loads from the network's
- * published caches ({@code --xmss-cache-url}) if given, and is built otherwise. The VRF tree, which
- * takes about a quarter of a second to derive over 2^20 slots, is saved likewise in {@code <cache
- * directory>/<BLS public key>.vrf-cache}: its first and last slots, each a little-endian uint64,
- * its root, then the tree.
+ * Builds a validator's PQ keys from its seeds, over the ranges its ERC-8519 keystore gives, or the
+ * network's ({@code --xmss-leaves}, {@code --vrf-slots}) without one. The XMSS key's tree is saved
+ * in {@code <cache directory>/<BLS public key>.xmss-cache}, its public key then the tree, and
+ * loaded from there on later starts unless it is over other leaves. On a first start, a key from an
+ * ERC-8519 keystore loads from the network's published caches ({@code --xmss-cache-url}) if given,
+ * and is built otherwise. The VRF tree, which takes about a quarter of a second to derive over 2^20
+ * slots, is saved likewise in {@code <cache directory>/<BLS public key>.vrf-cache}: its first and
+ * last slots, each a little-endian uint64, its root, then the tree.
  *
  * <p>Blocks and attestations pass the validator's slashing protection before the XMSS key signs
  * them, and every signature takes its leaf from the key's counter.
@@ -120,7 +121,7 @@ public class PqKeyFactory {
         leafCounters,
         cacheDirectory,
         asyncRunner,
-        xmssCacheUrl.map(url -> new PublishedXmssCaches(url, ranges)),
+        xmssCacheUrl.map(PublishedXmssCaches::new),
         ranges,
         PqDerivedKeys::buildXmssKey);
   }
@@ -147,15 +148,7 @@ public class PqKeyFactory {
     publishedCaches.ifPresent(
         caches ->
             LOG.info(
-                "Loading the leanXMSS keys of ERC-8519 keystores from {}, with records of {} bytes"
-                    + " for the leaves {}",
-                caches.getSource(),
-                XmssSigningKey.cacheSize(ranges.xmssLeaves().first(), ranges.xmssLeaves().last()),
-                ranges.xmssLeaves()));
-  }
-
-  public PqKeyRanges getRanges() {
-    return ranges;
+                "Loading the leanXMSS keys of ERC-8519 keystores from {}", caches.getSource()));
   }
 
   /**
@@ -182,21 +175,21 @@ public class PqKeyFactory {
   }
 
   /**
-   * @param publishedKey the account and XMSS public key an ERC-8519 keystore names, to load the key
-   *     from the network's published caches when it isn't cached locally
+   * @param keystore the validator's ERC-8519 keystore, if it has one: its keys are over the
+   *     keystore's ranges, and the caller checks that they are the keystore's
    */
   public PqValidatorKeys create(
       final BLSPublicKey blsPublicKey,
       final PqValidatorSeeds seeds,
-      final Optional<PublishedKey> publishedKey) {
-    final XmssSigningKey xmssKey = loadXmssKey(blsPublicKey, seeds.xmssSeed(), publishedKey);
+      final Optional<PqKeystore> keystore) {
+    final XmssSigningKey xmssKey = loadXmssKey(blsPublicKey, seeds.xmssSeed(), keystore);
     openLeafCounter(xmssKey.getPublicKey());
     return new PqValidatorKeys(
         new SlashingProtectedXmssSigner(
             blsPublicKey,
             slashingProtector,
             new LocalXmssSigner(spec, xmssKey, leafCounters, asyncRunner)),
-        loadVrfTree(blsPublicKey, seeds.vrfSeed()));
+        loadVrfTree(blsPublicKey, seeds.vrfSeed(), keystore));
   }
 
   // The validator still loads if this fails: it can't sign, but the node's others can
@@ -211,25 +204,23 @@ public class PqKeyFactory {
     }
   }
 
-  /** A key's account of the keys' mnemonic, and its public key, as its keystore names them. */
-  public record PublishedKey(long account, XmssPublicKey publicKey) {}
-
   private XmssSigningKey loadXmssKey(
       final BLSPublicKey blsPublicKey,
       final Bytes32 xmssSeed,
-      final Optional<PublishedKey> publishedKey) {
+      final Optional<PqKeystore> keystore) {
+    final PqKeyRanges keyRanges = keystore.map(PqKeystore::ranges).orElse(ranges);
     final Path cachePath =
         cacheDirectory.resolve(
             blsPublicKey.toBytesCompressed().toUnprefixedHexString() + XMSS_CACHE_SUFFIX);
-    final Optional<XmssSigningKey> cached = readCachedKey(cachePath, xmssSeed);
+    final Optional<XmssSigningKey> cached = readCachedKey(cachePath, xmssSeed, keyRanges);
     if (cached.isPresent()) {
       locallyCachedKeyCount.incrementAndGet();
       return cached.get();
     }
     final Optional<XmssSigningKey> published =
         publishedCaches.flatMap(
-            caches -> loadPublishedKey(caches, blsPublicKey, xmssSeed, publishedKey));
-    final XmssSigningKey key = published.orElseGet(() -> buildXmssKey(xmssSeed));
+            caches -> loadPublishedKey(caches, blsPublicKey, xmssSeed, keystore));
+    final XmssSigningKey key = published.orElseGet(() -> buildXmssKey(xmssSeed, keyRanges));
     (published.isPresent() ? publishedKeyCount : builtKeyCount).incrementAndGet();
     try {
       cacheAccessor.syncedWrite(
@@ -242,10 +233,10 @@ public class PqKeyFactory {
 
   // Keys load on several threads, but each build uses every core: several at once would finish no
   // sooner and leave less CPU to the duties of the validators that have already loaded
-  private XmssSigningKey buildXmssKey(final Bytes32 xmssSeed) {
+  private XmssSigningKey buildXmssKey(final Bytes32 xmssSeed, final PqKeyRanges keyRanges) {
     buildLock.lock();
     try {
-      return xmssKeyBuilder.apply(xmssSeed, ranges);
+      return xmssKeyBuilder.apply(xmssSeed, keyRanges);
     } finally {
       buildLock.unlock();
     }
@@ -256,8 +247,9 @@ public class PqKeyFactory {
       final PublishedXmssCaches caches,
       final BLSPublicKey blsPublicKey,
       final Bytes32 xmssSeed,
-      final Optional<PublishedKey> publishedKey) {
-    if (publishedKey.isEmpty()) {
+      final Optional<PqKeystore> keystore) {
+    final Optional<Long> account = keystore.flatMap(PqKeystore::account);
+    if (account.isEmpty()) {
       // The first is a warning, as a node's keys would otherwise each log the same
       LOG.log(
           alreadyWarnedOnMissingAccount.getAndSet(true) ? Level.DEBUG : Level.WARN,
@@ -268,31 +260,36 @@ public class PqKeyFactory {
       return Optional.empty();
     }
     return caches.load(
-        publishedKey.get().account(),
+        account.get(),
         XmssSecretKey.fromBytes(xmssSeed),
-        publishedKey.get().publicKey());
+        keystore.get().publicKey(),
+        keystore.get().ranges().xmssLeaves());
   }
 
-  private VrfTree loadVrfTree(final BLSPublicKey blsPublicKey, final Bytes32 vrfSeed) {
+  private VrfTree loadVrfTree(
+      final BLSPublicKey blsPublicKey, final Bytes32 vrfSeed, final Optional<PqKeystore> keystore) {
+    final PqKeyRanges keyRanges = keystore.map(PqKeystore::ranges).orElse(ranges);
+    final Bytes slots = vrfSlotsHeader(keyRanges);
     final Path cachePath =
         cacheDirectory.resolve(
             blsPublicKey.toBytesCompressed().toUnprefixedHexString() + VRF_CACHE_SUFFIX);
-    final Optional<VrfTree> cached = readCachedVrfTree(cachePath, vrfSeed);
+    final Optional<VrfTree> cached = readCachedVrfTree(cachePath, vrfSeed, slots);
     if (cached.isPresent()) {
       return cached.get();
     }
-    final VrfTree tree = PqDerivedKeys.deriveVrfTree(vrfSeed, ranges);
+    final VrfTree tree = PqDerivedKeys.deriveVrfTree(vrfSeed, keyRanges);
     try {
       cacheAccessor.syncedWrite(
-          cachePath, Bytes.concatenate(vrfSlotsHeader(), tree.getRoot(), tree.cacheToBytes()));
+          cachePath, Bytes.concatenate(slots, tree.getRoot(), tree.cacheToBytes()));
     } catch (final IOException e) {
       LOG.warn("Unable to save the VRF tree cache {}: {}", cachePath, e.getMessage());
     }
     return tree;
   }
 
-  // Empty, so the tree is derived again, unless the cache is of this seed and the network's slots
-  private Optional<VrfTree> readCachedVrfTree(final Path cachePath, final Bytes32 vrfSeed) {
+  // Empty, so the tree is derived again, unless the cache is of this seed and these slots
+  private Optional<VrfTree> readCachedVrfTree(
+      final Path cachePath, final Bytes32 vrfSeed, final Bytes slots) {
     final Optional<Bytes> cache;
     try {
       cache = cacheAccessor.read(cachePath);
@@ -303,7 +300,7 @@ public class PqKeyFactory {
     return cache
         .filter(bytes -> bytes.size() > VRF_CACHE_HEADER_SIZE)
         // The cache starts with the slots its tree is over
-        .filter(bytes -> bytes.slice(0, 2 * Long.BYTES).equals(vrfSlotsHeader()))
+        .filter(bytes -> bytes.slice(0, 2 * Long.BYTES).equals(slots))
         .flatMap(
             bytes ->
                 VrfTree.fromCache(
@@ -312,14 +309,16 @@ public class PqKeyFactory {
                     bytes.slice(VRF_CACHE_HEADER_SIZE)));
   }
 
-  private Bytes vrfSlotsHeader() {
+  private static Bytes vrfSlotsHeader(final PqKeyRanges keyRanges) {
+    final PqKeyRange slots = keyRanges.vrfSlots();
     return Bytes.concatenate(
-        Bytes.ofUnsignedLong(ranges.vrfSlots().first().longValue(), ByteOrder.LITTLE_ENDIAN),
-        Bytes.ofUnsignedLong(ranges.vrfSlots().last().longValue(), ByteOrder.LITTLE_ENDIAN));
+        Bytes.ofUnsignedLong(slots.first().longValue(), ByteOrder.LITTLE_ENDIAN),
+        Bytes.ofUnsignedLong(slots.last().longValue(), ByteOrder.LITTLE_ENDIAN));
   }
 
-  // Empty, so the key is built again, unless the cache is of this seed and the network's leaves
-  private Optional<XmssSigningKey> readCachedKey(final Path cachePath, final Bytes32 xmssSeed) {
+  // Empty, so the key is built again, unless the cache is of this seed and these leaves
+  private Optional<XmssSigningKey> readCachedKey(
+      final Path cachePath, final Bytes32 xmssSeed, final PqKeyRanges keyRanges) {
     final Optional<Bytes> cache;
     try {
       cache = cacheAccessor.read(cachePath);
@@ -337,7 +336,7 @@ public class PqKeyFactory {
                     bytes.slice(XmssConstants.PUBLIC_KEY_SIZE)))
         .flatMap(
             key -> {
-              if (PqDerivedKeys.isOverXmssLeaves(key, ranges)) {
+              if (PqDerivedKeys.isOverXmssLeaves(key, keyRanges)) {
                 return Optional.of(key);
               }
               key.close();

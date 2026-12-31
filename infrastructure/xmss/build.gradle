@@ -1,8 +1,8 @@
 dependencies {
+	implementation project(':infrastructure:crypto')
 	implementation 'io.consensys.tuweni:tuweni-bytes'
 	implementation 'org.ethereum:eth-xmss-vrf'
 
-	testImplementation project(':infrastructure:crypto')
 	testImplementation 'com.fasterxml.jackson.core:jackson-databind'
 	testImplementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-yaml'
 }
