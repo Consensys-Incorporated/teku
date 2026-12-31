@@ -2563,6 +2563,10 @@ public class BeaconChainController extends Service implements BeaconChainControl
             timeProvider,
             EVENT_LOG,
             importMetrics);
+    // The sampler fetches the data columns of a block before it is imported, even while it waits
+    // for its parent. From Gloas on they can only be validated with the commitments of the block.
+    blockManager.subscribePreImportBlocks(
+        (block, __, ___) -> blobKzgCommitmentsProvider.onNewBlock(block));
     if (spec.isMilestoneSupported(SpecMilestone.BELLATRIX)) {
       final FailedExecutionPool failedExecutionPool =
           new FailedExecutionPool(blockManager, beaconAsyncRunner);
