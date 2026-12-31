@@ -1,16 +1,8 @@
-# PQ fast path status (2026-12-31)
+# Log of the PQ work
 
-The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
+What was done and tested, by devnet, newest first. Entries say what was true on their date: names, sizes and rules changed between devnets. [README.md](README.md) says what is true now, and [runbook.md](runbook.md) how to run a node. Entries such as "V8" or "O5" are those of the [archived plan](history/plan.md).
 
-**Where it stands**
-
-- Branch `pq-fast-yolo` on master `2e9ff22110`, moved to orb-devnet-0's spec on 2026-12-15 (below). Phases A–L are done: a PQ spec has every PQ container, and its own state helpers, epoch processing and block processing pass every PQ `epoch_processing`, `operations`, `sanity`, `finality` and `rewards` vector. Tests build the spec's PQ genesis and chains of XMSS-signed blocks that finalize. PQ's fork choice passes the PQ `fork_choice` vectors but two that need a check Teku lacks on Gloas too. Single attestations pass the PQ `gossip_beacon_attestation` vectors, and a PQ node keeps them unaggregated and packs blocks by the validator guide. Block production builds PQ bodies with a VRF reveal, split attester slashings and a self-built bid. A validator client on a PQ network derives XMSS keys and VRF trees from its BLS keys, finds its validators by XMSS key, and attests, proposes and votes in the PTC with XMSS, each signature at a new leaf. A PQ node gossips only PQ's topics, with every attestation on one subnet, serves `MetaData` v4, checks XMSS signatures on gossip and in backfill, and passes the PQ networking vectors. One PQ node finalizes and restarts on its stored leaf counters, two nodes with half the validators each finalize together, and the Beacon API serves PQ's validators, headers, slashings, attestations, rewards and events. Two Teku nodes under Kurtosis, from a genesis Teku writes, finalize too. [pq-devnet-runbook.md](pq-devnet-runbook.md) says how to run them.
-- 73 of 73 version-1 plan entries are done (A1–A9, B1–B5, C1–C5, D1–D9, E1–E7, F1–F8, G1–G4, H1–H3, I1–I3, J1–J5, K1–K4, L1–L5, M1–M6). For orb-devnet-0 it has also done U3 (FOCIL out of Heze), O1 (ERC-8519 keystores), O5 (checkpoint sync) and O8 (telemetry) of the plan's later entries; phase U (live upgrade) has 9 more and phase O (deferred) 5. This page counted 5 too many from phase D until F8.
-- Spec pin: consensus-specs `pq-orbit` at `eda0e51e` (orb-devnet-0's tentative pin), `lean-pq` 0.24.0-beta.1 (160-bit leanXMSS). Until 2026-12-15 it was `60cdd0746` with `lean-pq` 0.23.0-beta.3.
-- Other clients: Lodestar's `nflaig/orb-devnet-0-impl` implements `pq-orbit` at `03107a1c5`, which differs from this pin only in the orbit signature cap (256, not 128) and docs, and Teku and Lodestar finalize together. Prysm's `orb-devnet-0` has been updated since 2026-12-15. This branch at `20abf3f027` was tested on 2026-12-16 and is fully compliant ("Interop" below).
-- Telemetry: `--telemetry-events` exports pq-measurement-spec's `cl`, `cl-ptc`, `cl-attestation` and `orbit` profiles, checked live with the spec's own validators ("Telemetry" below).
-
-**orb-devnet-2 (branch `orb-devnet-2`, from 2026-12-30)**
+## orb-devnet-2 (branch `orb-devnet-2`, from 2026-12-30)
 
 - Network ([its page](https://notes.ethereum.org/@ethpandaops/orb-devnet-2)): every fork at genesis, 200 nodes (50 each of Prysm, Lighthouse, Teku and Lodestar, all with geth), 45,216 validators, and `ATTESTER_SLASHINGS_DISABLED_EPOCH: 0`. Ten Lodestar nodes with 5% of the stake publish their blocks 2 seconds late.
 - Pins: consensus-specs `3da78e0f` (v1.7.5 with the Orbit measurements on top), ERC-8517 at `7bfb4399`, ERC-8519 at `6604c3ba`, `eth-xmss-vrf` 0.7.0. Telemetry is `fbd01887`, which orb-devnet-1's Teku already follows.
@@ -39,12 +31,13 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - Vectors with the measurement values, from the Orbit measurements put on top of `c837e9f46`: 172 of the spec's own Izar tests on mainnet, 0 failed. Before #6134, 1,397 tests with these values, 0 failed. Two spec tests set a core size that does not fit the size cycle and have no vectors.
   - Unit tests: 46,738, only the 16 `RustKZGTest` ones fail (no native library on the Mac used). Integration tests: 6,234, 0 failed once port 5051 was free for `VoluntaryExitCommandTest`. `PeerStatusIntegrationTest` was run alone, because the `networking:eth2` suite runs out of memory on that Mac, on orb-devnet-1 too. They include Izar networks of one and two nodes, and the upgrade from Heze.
   - Not tested: an execution client with the EIP-8394 contract, and a live network with a core above 6,000.
-- Interop (2026-12-31, `docs/pq-fast/interop/run.sh`): Teku with one other client at a time, 3,000 validators each, the devnet's config values, 4-second slots. No client has published images yet, so these are local builds of their branches (the runbook says how). In each run both clients finalized on the same roots, through a growth of the core from 4,096 to 5,120.
+- Interop (2026-12-31, `interop/run.sh`): Teku with one other client at a time, 3,000 validators each, the devnet's config values, 4-second slots. No client had published images yet, so these are local builds of their branches. In each run both clients finalized on the same roots, through a growth of the core from 4,096 to 5,120.
   - Prysm at `a4b9c6946`, with both clients on pruned ERC-8519 keystores and caches written from the ERCs' texts (`keystores.py`). Teku read all 3,000 keys from the caches next to the keystores. The first 128 slots all have a block.
   - Lighthouse at `d7f18bc32`, from the same kind of keystores. 22 of the first 128 slots are empty, all Lighthouse's: it produced or published those blocks too late, most of them while this Mac was also running tests. With the Mac idle, slots 150 to 190 all have a block.
   - Lodestar at `312d8e171`, which still has orb-devnet-1's key paths and keystore format. It was tested from a mnemonic with Teku at `5c244c506a`, before the new keys, and has to be updated before the devnet. One of Teku's blocks was late because of builds on the same Mac.
+- Published images (2026-12-31, `interop/run.sh`, 64 validators, 4-second slots): Teku at `ff05fd8784` with `ethpandaops/prysm-*:orb-devnet-2` (`4d5752b52`) from a mnemonic, then with `ethpandaops/lighthouse:orb-devnet-2` (`d7f18bc`) from keystores. With each, slots 1 to 26 all have a block, both clients have the same ones, and Teku logs no error. These runs were stopped before the first finality.
 
-**orb-devnet-1 (branch `orb-devnet-1`, from 2026-12-22)**
+## orb-devnet-1 (branch `orb-devnet-1`, from 2026-12-22)
 
 - Network: every fork at genesis, Izar included, since 2026-12-24 (before: Gloas at genesis, Heze at epoch 1, Izar at epoch 10). The upgrade from Heze moves to a later devnet, and its code stays. Izar is PQ with orbit: consensus-specs PR 6044 folds orbit (EIP-8558) into Izar. Pin consensus-specs v1.7.3 since 2026-12-24 (v1.7.2 from 2026-12-23, before that `pq-orbit` at `9954c20c`), leanVM 0.25 (`lean-pq` 0.25.0). One Teku node runs from Gloas through Heze to Izar and finalizes the upgrade epoch (`PqUpgradeNodeTest`). Teku and Lodestar's `ethpandaops/lodestar:orb-devnet-1` finalize together through both upgrades (V8, below). At v1.7.2, pq-silver follows Teku through both upgrades and finalizes with it (V11, below).
 - consensus-specs v1.7.2 (2026-12-23), orb-devnet-1's release. Everything PQ is in `specs/izar`, and the release vectors have it under fork `izar`. One commit each:
@@ -140,18 +133,8 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - The generator's config has no Izar values (`CORE_SIZE`, `ORBIT_SIZE`, `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`, `ATTESTATION_SUBNET_COUNT_IZAR`, `SUBNETS_PER_NODE_IZAR`), and Teku refuses to start without them. They were added from Teku's minimal config.
   - A first try sent the registrations with a 1 wei tip, below geth's minimum, so none was included. The upgrade then had no active validator, and the chain stopped at slot 47, the last before Izar: the spec's outcome with no registration, which the planned registration cutoff and Izar auto-cancel address.
 - Vectors after V6 and V7 (V9, 2026-12-22): every PQ vector Teku runs at `9954c20c` passes, 8,680 tests, 0 failures, 839 skipped (the `fork` and `transition` suites now run). Every Heze vector at `9954c20c` passes, 10,740 tests, 0 failures, 637 skipped.
-- Known gaps at the upgrade, none blocking:
-  - Gossip scoring takes the attestation subnet count from genesis, so Izar's one subnet is weighted as one of 64.
-  - Sync committee subnets are subscribed by the genesis milestone, so the ENR still advertises syncnets after Izar.
-  - The Beacon API's proposer slashing schema is genesis's, so it is BLS only after Izar.
-  - `MetaData` v4 is registered whenever Izar is scheduled.
-  - Doppelganger detection looks validators up by BLS key only.
-  - Builder ids given as a key in `/eth/v1/beacon/states/{state_id}/builders` fail with 500 once an Izar state has a builder: the lookup reads each builder's BLS key.
-  - A BLS keystore validator still derives XMSS keys and a VRF tree it never uses, which costs start-up time.
-  - Fast confirmation is still refused on PQ.
-  - Backfill across the upgrade fails: blocks and envelopes from before Izar are checked against BLS keys, which an Izar state no longer holds. Izar's `verify_backfilled_execution_payload_envelope_signature` skips such envelopes; Teku does not yet, nor has a rule for such blocks.
-  - Attestation performance for the epoch before Izar is not reported: the tracker reads it from an Izar state, which has no attesting set for it.
-  - The stub execution layer derives every registration's keys at the first Heze payload. Over Lodestar's interop ranges that took about 5 seconds, so V8's slot-8 block came late and was orphaned.
+- Known gaps at the upgrade, none blocking: [README.md](README.md) lists those left. The stub execution layer derives every registration's keys at the first Heze payload. Over Lodestar's interop ranges that took about 5 seconds, so V8's slot-8 block came late and was orphaned.
+- Left for later: the registration cutoff and Izar auto-cancel, once they are specified.
 - Checks for the Izar rules: every PQ vector Teku runs at `9954c20c`: 8,680 tests, 0 failures, 910 skipped. The module tests that touch PQ pass, including `PqSingleNodeTest` and `PqTwoNodesTest`. No vector covers sweep thresholds or the consolidation cap, so `ExecutionRequestsProcessorPqTest` does.
 - Skipped at `9954c20c`, done with v1.7.2 (above): `pq-orbit` `10d58b56` (no flag deltas multiplied for slashed orbit validators) and master's EIP-8560 (#6043).
 - Found on the way:
@@ -162,12 +145,10 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - The scratch definition diff missed functions that the pyspec wraps with `cache_this`. That hid `compute_balance_weighted_selection`'s new cap.
 - Checks for the upgrade: the `pq` `fork` (39) and `transition` (32) vectors at `9954c20c` pass. They upgrade to their Izar and then to PQ, so the post state's previous version is Izar's; the executors give Teku's state that version. Every Heze vector at `9954c20c` (minimal, generated with `--fork=heze`) passes: 10,740 tests, 0 failures, 637 skipped (the `ssz_static` types and partial-column gossip that Teku skips for Gloas too). The release archives' Heze vectors (`v1.7.0-beta.6`) predate the 150-byte registrations, and two of their transitions fail to decode.
 - Left out of the Heze step: specrefs (hegota's are pinned to `v1.7.0`, this branch to `v1.7.0-beta.6`) and master's uint64 block-hash tests, which need master #11996.
-- Next:
-  - A run from the devnet's genesis tools once they move to v1.7.3.
-  - Several clients, each with an execution client, under Kurtosis once `ethereum-package` writes an Izar genesis (eth-beacon-genesis PR 133).
-  - The registration cutoff and Izar auto-cancel, once specified.
 
-**Moved to orb-devnet-0's spec (2026-12-15)**
+## orb-devnet-0 (branch `pq-fast-yolo`, 2026-12-15 to 21)
+
+### The move to its spec (2026-12-15)
 
 - Sizes: 40-byte XMSS keys, messages and VRF nodes, 2,264-byte signatures, the signing root padded with 8 zero bytes, `lean-pq` 0.24.0-beta.1. Known answers for XMSS, VRF and genesis are regenerated from the spec's py-lean-pq 0.24.0b1.
 - Rules from `60cdd0746` to `eda0e51e`:
@@ -180,12 +161,12 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
 - ERC-8519 keystores (eth2-val-tools `pq-keys`) load through `--validator-keys` as PQ validators with no BLS key, for genesis built by eth-beacon-genesis (orb-devnet-0 feedback). See the runbook's "ERC-8519 keystores". FOCIL (EIP-7805), declined for Hegotá, is removed: Heze has no configuration of its own, and Teku ignores FOCIL's keys.
 - Checks: PQ spec unit tests 224, other modules' PQ tests 10,775 (before the last rule changes; targeted reruns after them pass), and every PQ vector Teku runs at `eda0e51e`: 9,009 tests, 0 failures, 948 skipped (fast confirmation 194, fork 39, fork choice 9, networking 9, `ssz_static` types Teku never runs 664, transition 33). Generating the minimal vectors, 2 phase0 fast confirmation spec tests fail and write none.
 
-**Interop**
+### Interop
 
 - This branch at `20abf3f027`, on `origin` as `orb-devnet-0`, was tested on 2026-12-16 and is fully compliant.
 - Teku + Lodestar (`nflaig/orb-devnet-0-impl`, PR 11176 at `0f2b0bd796`, built locally), the same setup: both read the genesis to the same block, state and body roots, and their validators find their keys. Over 130 slots, with no slot missed, Teku proposed 55 blocks and Lodestar 77, each imported by the other with valid payloads; both justified epoch 3 and finalized epoch 2 on the same root (`0xf557f0ea…`). Neither holds two thirds of the stake, so finality needs the other's XMSS attestations. Lodestar's only errors came at genesis, its proposer preferences and first attestations sent before Teku subscribed to gossip. At `0f2b0bd796` Lodestar does not compile (`packages/era/src/era/reader.ts`, TS2322 at lines 87 and 122); the run cast the two return values.
 
-**Key loading on orb-devnet-0 (2026-12-16 to 17)**
+### Key loading (2026-12-16 to 17)
 
 - On 2026-12-16 orb-devnet-0's keys moved to XMSS leaves 0:1048575 (ethereum-package `pq-orb` at `7a4b4050`). Teku built every key over a fixed 0:65535, refused the keystores and exited at startup (#12004). `79b7e5ced9` added `--xmss-leaves` and `--vrf-slots`. ethereum-package passed Teku no PQ flags then; since ethpandaops/ethereum-package#1571 (merged 2026-12-17) it passes `--xmss-leaves`, `--vrf-slots` and, when `xmss_cache_url` is set, `--xmss-cache-url`, both to validators in the beacon node and to a separate validator client.
 - Then the nodes started, but slowly. A key over 2^20 leaves takes about 21 s to build and the validator client builds 4 at a time, so the Teku nodes with 1,000 to 1,217 validators spent 1 to 3 hours loading keys after the deploy, and did no duties until every key had loaded. The cost of one key was known when `79b7e5ced9` was written. Multiplied out at the devnet's validator counts, it was 1,000 × 21 s ÷ 4 ≈ 1.5 hours, but nobody did that sum.
@@ -198,7 +179,7 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - A flag the devnet needs does nothing until ethereum-package's Teku launchers pass it, so check them when adding one.
   - Validators did no duties until every key had loaded. Since 2026-12-28 they start after at most a minute with the keys loaded so far (#12102, runbook).
 
-**Checkpoint sync (2026-12-21, O5)**
+### Checkpoint sync (2026-12-21, O5)
 
 - Issue #12058: on orb-devnet-0, Teku nodes resynced from genesis (45 to 60 minutes, with their validators offline) while other clients checkpoint synced. M1 refused checkpoint sync and any initial state other than genesis because they were untested, not because the spec stops them. `get_forkchoice_store` takes any anchor.
 - `WeakSubjectivityCalculatorPq` computes the spec's period: the core's stake, over exit churn at 2/3, activation churn at 1/3, consolidation churn and core entry churn at 1/3. Its test ports both cases of the spec's `test_weak_subjectivity.py`. M1's two refusals are gone (`TekuConfiguration`, `WeakSubjectivityInitializer`).
@@ -206,16 +187,20 @@ The plan is [pq-fast-plan.md](pq-fast-plan.md); this page says how far it got.
   - Gossip scoring counted active validators at the head state's `MAX_SEED_LOOKAHEAD`, capped at the current epoch. A PQ state holds the attesting sets of the previous, current and next epochs only, so with the head two or more epochs behind the clock it threw at every update. That is the case right after checkpoint sync, and for a node started from genesis whose head falls two epochs behind. `BeaconStateAccessorsPq.getMaxLookaheadEpoch` is now the next epoch.
   - Teku's execution layer stub answered `engine_getPayloadBodiesByHash` with an empty list. A stub node could not unblind its finalized envelopes and failed every envelopes-by-range request, which stalled a peer's backfill. The stub now keeps the bodies of the last 7,200 payloads passed to `newPayload`, and answers with one entry per hash. A real execution layer, such as geth on orb-devnet-0, was not affected.
 
-**Telemetry (2026-12-15)**
+### Telemetry (2026-12-15)
 
-orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`, by pq-measurement-spec at `fbd0188` (registry 0.19.0, `eth.telemetry/0.6`). [pq-devnet-runbook.md](pq-devnet-runbook.md) says what each profile reports.
+orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`, by pq-measurement-spec at `fbd0188` (registry 0.19.0, `eth.telemetry/0.6`). [runbook.md](runbook.md) says what each profile reports.
 
 - `cl`, `cl-ptc` and `cl-attestation` are `pq-devnet-2`'s, ported in `771df6b629`. Two fixes since: `client_revision` read `teku/teku/v…`, and leaving or rejoining every attestation subnet (out of sync and back, shutdown) was reported as a snapshot that differs from the history it continues, which the spec rejects; each subnet is now its own `unsubscribe` or `subscribe`.
 - `orbit` is new: proposer duties from the validator client in the node's process, each block the node builds with its attestation packing (`AttestationUtilPq` counts eligible and selected signatures by core and orbit), and the attestation signature phase of each PQ block it imports (`AttestationSignaturePhase` observes `BlockProcessorPq` while recording). It starts at the first PQ slot and publishes a new context when the fork digest changes.
 - Checked live, two Teku nodes with 32 validators each, minimal preset, 6-second slots, both exporting to a local OTLP receiver: over 67 slots, with one node restarted, 2,373 records. The spec's schemas and `validate_orbit`, and `cl`'s sequence checks, found no problem but the subscription snapshot, now fixed. Each of the 66 slots proposed has one duty on its proposer's node, one built attempt with its packing, a `valid` verification on both nodes and a `published` duty joined to its CL publication. The restarted node's open duties close with no record (counted as lost); the new process schedules its duties again.
 - Not reported: `missed_deadline` (Teku has no proposal deadline); attester slashings' reserved signatures are `not_applicable`.
 
-**What works today**
+## The first version (phases A to M, `pq-fast-yolo`, to 2026-12-14)
+
+The fork was still called PQ and could only start at genesis. The sections above replace some of this.
+
+### What it had
 
 - **PQ milestone (B):** `SpecMilestone.PQ` after Heze, its config and presets (minimal, mainnet), `--Xnetwork-pq-fork-epoch`. `SpecLogicPq` builds PQ's own helpers, epoch processor and block processor, and no sync committee or light client util.
 - **PQ containers (D):** `SchemaDefinitionsPq` gives PQ's schemas since D9.
@@ -320,8 +305,8 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
   - M5: the Beacon API's validator JSON (`StateValidator`) carries a PQ validator's XMSS `pubkey` and its `vrf_root`, as the spec's container does, and validator ids take XMSS keys. On a PQ network, block headers carry the XMSS signature, proposer slashings are of XMSS-signed headers, and a block's attestations carry their XMSS signatures. The validator client finds its PQ validators' status by XMSS key, so its "no index" warnings stop once they are in the state.
   - OpenAPI: the PQ envelope, blinded envelope and envelope contents took Gloas's names with other fields, which broke the swagger document; they are now `...Pq`. The OpenAPI snapshots gain the 27 PQ types, missing since D9.
   - Probing a live two-node network's Beacon API found five more, now fixed: block rewards threw on a block without a sync aggregate; sync committee rewards threw instead of a 400; the payload attestation pool tried to aggregate XMSS-signed PTC messages (PQ blocks carry none, so it gives none); the bid, PTC message and preferences events named Gloas whatever the fork (Heze's too); attestation rewards read Altair's weights and divisor and named validators by BLS key. Blocks, headers, states, validators, committees, duties, pools and events serve PQ JSON; block production over REST answers 400, as only the in-process validator client gives a VRF proof.
-  - M6: [pq-devnet-runbook.md](pq-devnet-runbook.md) says how to run one node, two nodes, and nodes from a genesis Teku writes (`teku genesis mock` with a config file whose forks are all at epoch 0).
-  - Kurtosis: two Teku nodes with 32 validators each finalize under Kurtosis, from `ethpandaops/ethereum-package`'s `pq` branch with a patch kept here, in [kurtosis/](kurtosis/), and not upstream. A Teku image writes the `pq-orbit` genesis in place of the package's, which is upstream `pq`'s. The nodes have no execution client: each runs Teku's execution layer stub. Two runs finalized epoch 2 about 3 minutes after genesis, the nodes having found each other by discovery.
+  - M6: [runbook.md](runbook.md) says how to run one node, two nodes, and nodes from a genesis Teku writes (`teku genesis mock` with a config file whose forks are all at epoch 0).
+  - Kurtosis: two Teku nodes with 32 validators each finalize under Kurtosis, from `ethpandaops/ethereum-package`'s `pq` branch with a patch kept here, in [history/kurtosis/](history/kurtosis/), and not upstream. A Teku image writes the `pq-orbit` genesis in place of the package's, which is upstream `pq`'s. The nodes have no execution client: each runs Teku's execution layer stub. Two runs finalized epoch 2 about 3 minutes after genesis, the nodes having found each other by discovery.
 - **leanXMSS (`infrastructure/xmss`):**
   - Keys are 40 bytes and signatures 2,264 (36 and 1,894 before 0.24). Messages must be 40 bytes, the spec's padded signing roots.
   - Signing works over a pruned leaf range, `0` to `2^n − 1`, and signatures verify at any leaf.
@@ -336,7 +321,9 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
 - **SHAKE256:** `Hash.shake256(input, outputLength)` in `infrastructure/crypto`, checked against the spec's `shake256`.
 - **ERC-8517:** XMSS and VRF seeds derived from a mnemonic (`infrastructure/bls-keystore/.../pq/`).
 
-**Measured** (lean-pq 0.24.0-beta.1, this machine, one thread, measured on `pq-fast` in S1; 0.23.0-beta.3's figures in brackets)
+### Measured
+
+With `lean-pq` 0.24.0-beta.1 on an Apple M-series laptop, one thread (0.23.0-beta.3's figures in brackets).
 
 | Operation | Cost |
 |---|---|
@@ -346,19 +333,9 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
 | Full VRF tree | 1,040 s, about 17 min (16 min) |
 | VRF proof / verify | 0.28 ms from a tree pruned to 2^20 slots / 0.0072 ms (0.006) |
 
-**Open decisions** (defaults in plan section 0)
+Figures of `eth-xmss-vrf` 0.3.0: V14 in the [plan](history/plan.md).
 
-| # | Question | Default |
-|---|---|---|
-| a | Milestone name | `PQ` |
-| b | How the first devnet starts | PQ at genesis; the Heze upgrade later (phase U) |
-| c | Heze catch-up (EIP-8015, EIP-8483) | Only for phase U, agreed with the Teku team. FOCIL is out of Heze here already (U3) |
-| d | Genesis attesting sets | Agree with the other clients and the genesis tool |
-| e | Devnet keys | ERC-8517 seeds over the network's XMSS leaves and VRF slots (`--xmss-leaves`, `--vrf-slots`; by default 0:65535 and 0:1048575, orb-devnet-0 now 0:1048575 and 0:1048575): from ERC-8519 keystores (`--validator-keys`), or from a mnemonic for interop validators (`--Xinterop-pq-mnemonic-file`). Other local keys still derive them from the BLS secret key |
-| f | Fast confirmation | Refused on PQ in version 1 |
-| g | Beacon API | Read-only PQ JSON only |
-
-**Checked for later steps**
+### Checked for later steps
 
 - **State diff engine (D6):** `infrastructure/state-diff` works on any schema, and `ProgressiveContainerDiffPropertyTest` already covers progressive containers with gaps. Nothing outside that module uses it yet, so PQ needs no change.
 - **Readers of removed body fields (D8):** the block processors read the eth1 data, deposits and sync aggregate; F replaces them for PQ. Two other readers would throw on a PQ block:
@@ -392,14 +369,8 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
 - **What PQ test chains cannot do yet (F8):** `ChainBuilder` refuses a wrong-proposer block on PQ, since the test keys sign as the proposer. PQ test blocks carry no deposits, exits or requests. Test chains still sign every message at leaf 2^15; the J signer takes its leaves from a counter.
 - **Spec type of `CONSOLIDATION_CHURN_LIMIT_QUOTIENT` (E5):** a `uint64` in the spec, an `int` in Teku. The PQ vectors set it to 2^40 to turn churn off, so Gloas's config now reads it as `UInt64`.
 
-**Next**
-
-1. Follow orb-devnet-0: what it needs lands here first, then reaches `pq-fast` as reviewed steps.
-2. Review the yolo move to `eda0e51e`, U3, O1 and O8 into `pq-fast` steps (its plan, 3.6).
-3. Phase U, the upgrade from Heze.
-
 <details>
-<summary>Commits on the branch</summary>
+<summary>Commits, to 2026-12-17</summary>
 
 | Commit | Plan entry | Subject |
 |---|---|---|
@@ -500,28 +471,5 @@ orb-devnet-0 asks every client for `--telemetry-events=cl,orbit,cl-attestation`,
 | `070af925c0` | J4 | Cache each validator's VRF tree locally (#12007, Paul Harris) |
 
 A1–A7 are cherry-picks from `zilm/pq-dc-yolo`, each without its hunks to `docs/pqdc/` and its leanVM and `pqdc/crypto` files. That branch's leanVM commits are not taken.
-
-</details>
-
-<details>
-<summary>Phases</summary>
-
-| Phase | Entries | State |
-|---|---|---|
-| A. Crypto foundation | A1–A9 | done |
-| B. Milestone skeleton | B1–B5 | done |
-| C. Groundwork in shared types | C1–C5 | done |
-| D. Containers | D1–D9 | done |
-| E. State helpers and epoch processing | E1–E7 | done |
-| F. Block processing and switch-over | F1–F8 | done |
-| G. Fork choice | G1–G4 | done |
-| H. Attestations without aggregation | H1–H3 | done |
-| I. Block production | I1–I3 | done |
-| J. Keys and signing | J1–J5 | done |
-| K. Validator duties | K1–K4 | done |
-| L. Networking | L1–L5 | done |
-| M. One node, then two | M1–M6 | done |
-| U. Live upgrade from Heze | U1–U10 | U3 done (FOCIL removed); the rest not started |
-| O. Deferred | O1–O8 | O1 (ERC-8519 keystores), O5 (checkpoint sync) and O8 (telemetry) done; the rest not started |
 
 </details>

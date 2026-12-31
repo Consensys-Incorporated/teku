@@ -2,7 +2,7 @@
 Writes vrf_kat.json, the VRF known answers that VrfTreeTest checks against, next to this file.
 
 Run it with a Python environment that has the consensus-specs package installed at the commit
-docs/pq-fast/pq-fast-plan.md pins, and pass that commit:
+vrf_kat.json names, where the fork is still called pq, and pass that commit:
 
     python gen_vrf_kat.py <spec commit> [--full-tree]
 

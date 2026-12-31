@@ -1,9 +1,14 @@
 # Plan: PQ fast path, post-quantum signatures with an attesting set (consensus-specs `pq-orbit`)
 
+> **Archived.** This is the work plan of December 2026, kept for its reasoning: the spec digest, the design decisions and the commit entries. It is not updated. [../README.md](../README.md) says what is true now, and [../log.md](../log.md) what was done.
+>
+> - **Done:** phases A to M and S, the upgrade from Heze (phase U, as V4 to V7), phase V, and O1, O5 and O8. **Not done:** O2, O3, O4, O6 and O7.
+> - **Names:** the fork it calls PQ is Izar since 2026-12-22. `PQ_FORK_EPOCH` is `IZAR_FORK_EPOCH`, `--Xnetwork-pq-fork-epoch` is `--Xnetwork-izar-fork-epoch` and `SpecMilestone.PQ` is `SpecMilestone.IZAR`. Java classes keep `Pq`.
+> - **Sizes and rules** are those of `pq-orbit` at `eda0e51e`. Izar has changed many since (the log lists them), so read the spec, not section 4.
+> - **References:** code comments such as "plan M3" mean the entries of section 7. "The status page" is now the log.
+
 A new fork after Heze, built on master. It moves validators and builders from BLS to leanXMSS and keeps everything else of Heze, including Casper FFG and the Gloas fork choice.
 Written 2026-12-11. Revised 2026-12-14: the crypto moves to 160-bit leanXMSS (4.10, phase S), and `pq-fast-yolo`, an unreviewed prototype of B2–M6, found what 3.6 lists. Revised 2026-12-15: orb-devnet-0, the first `pq-orbit` devnet (3.7), pins the spec at `eda0e51e` with 160-bit leanXMSS (lean-pq 0.24.0-beta.1). The pin moves there, phase S runs after B5 (decision 4), and 4.10 and 4.11 say what changed. Revised 2026-12-16: B5, S1 and S2 are done, and S1 measured the 160-bit scheme (5.9). `pq-fast-yolo` runs Teku in orb-devnet-0, and what that took moves FOCIL's removal (U3) and ERC-8519 keystores (O1) before M (3.6, 3.7). Telemetry is a new entry, O8. The status page says what is done on `pq-fast`.
-
-*This copy is on `pq-fast-yolo`. It is `pq-fast`'s plan as of `8d50085491`, which already records what the prototype did for orb-devnet-0 (3.6, 3.7); the status page on this branch says what the prototype has done.*
 
 > **Crypto library: `eth-xmss-vrf`, not leanVM's `lean-pq` (since 2026-12-29, decision 5, V14).** All consensus clients are asked to move to [`ethereum/eth-xmss-vrf`](https://github.com/ethereum/eth-xmss-vrf), unless they have their own implementation. Teku uses `org.ethereum:eth-xmss-vrf` 0.3.0 for leanXMSS and the VRF.
 >

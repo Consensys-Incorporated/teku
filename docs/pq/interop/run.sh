@@ -20,7 +20,8 @@
 # with PYTHON.
 #
 # Needs build/install/teku (./gradlew installDist) and local/teku:develop (./gradlew localDocker).
-# No client has published orb-devnet-2 images: build them from the clients' orb-devnet-2 branches.
+# Prysm and Lighthouse have published orb-devnet-2 images. Build the other clients' from their
+# branches.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 WORK=${WORK:-$REPO/build/pq-interop}
@@ -28,9 +29,9 @@ NET=$WORK/network
 NETWORK=pqinterop
 GETH=${GETH:-ethpandaops/geth:hegota-devnet-1}
 GENESIS_GENERATOR=${GENESIS_GENERATOR:-ethpandaops/ethereum-genesis-generator:6.2.15}
-PRYSM_BN=${PRYSM_BN:-local/prysm-beacon-chain:orb-devnet-2}
-PRYSM_VC=${PRYSM_VC:-local/prysm-validator:orb-devnet-2}
-LIGHTHOUSE=${LIGHTHOUSE:-local/lighthouse:orb-devnet-2}
+PRYSM_BN=${PRYSM_BN:-ethpandaops/prysm-beacon-chain:orb-devnet-2}
+PRYSM_VC=${PRYSM_VC:-ethpandaops/prysm-validator:orb-devnet-2}
+LIGHTHOUSE=${LIGHTHOUSE:-ethpandaops/lighthouse:orb-devnet-2}
 LODESTAR=${LODESTAR:-local/lodestar:orb-devnet-2}
 SILVER=${SILVER:-local/silver:orb-devnet-2}
 NIMBUS=${NIMBUS:-local/nimbus-eth2:orb-devnet-2}
