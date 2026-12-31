@@ -491,7 +491,7 @@ class PqKeyFactoryTest {
     assertThat(mostAtOnce).hasValue(1);
   }
 
-  // Two bottom trees of leaves, so the keys are quick to build
+  // Few leaves, so the keys are quick to build
   private static final PqKeyRanges PUBLISHED_RANGES =
       new PqKeyRanges(PqKeyRange.of(0, 2047), PqKeyRange.of(0, 1023));
 

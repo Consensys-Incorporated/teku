@@ -47,8 +47,8 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
  * xmss_cache_url}), which save a node building each key on its first start: over 2^20 leaves that
  * takes about 37 seconds of CPU time a key. The file holds one {@link XmssSigningKey#cacheToBytes()
  * cache} per account of the keys' mnemonic, in account order, each of the size of a cache over the
- * network's leaves (20,488 bytes over 2^20). An ERC-8519 keystore's path names its account, and
- * only that account's record is read.
+ * network's leaves (2,568 bytes over 2^20). An ERC-8519 keystore's path names its account, and only
+ * that account's record is read.
  *
  * <p>A record only loads for the seed and public key of its key, and the public key is the
  * keystore's, so the file needn't be trusted: a record of another key, range or format is refused
@@ -66,7 +66,7 @@ class PublishedXmssCaches {
   // A bound on the accounts asked of a file, well above any devnet's key set (orb-devnet-0's has
   // 65,536 keys)
   static final long MAX_ACCOUNTS = 1L << 20;
-  // 64 records of 2^20 leaves are 1.3 MB
+  // 64 records of 2^20 leaves are 164 kB
   static final int BLOCK_RECORDS = 64;
   // Enough for the keys loading in parallel to each have their block, and to spare
   private static final int MAX_CACHED_BLOCKS = 16;

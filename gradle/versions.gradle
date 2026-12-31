@@ -46,8 +46,8 @@ dependencyManagement {
 		dependency 'tech.pegasys:jblst:0.3.19'
 		dependency 'io.consensys.protocols:jc-kzg-4844:2.1.8'
 		dependency 'io.github.crate-crypto:java-eth-kzg:0.10.0'
-		// leanXMSS and leanVRF. Its keys, caches, signatures and proofs are those of leanVM 0.25 (orb-devnet-1's keys) and 0.26 (the spec's)
-		dependency 'org.ethereum:eth-xmss-vrf:0.3.0'
+		// leanXMSS and leanVRF. Its keys, signatures and proofs are those of leanVM 0.25 (orb-devnet-1's keys) and 0.26 (the spec's). Its XMSS caches hold the roots of 2^13 leaves each since 0.6.0, and of 2^10 before.
+		dependency 'org.ethereum:eth-xmss-vrf:0.7.0'
 
 		dependency 'org.hdrhistogram:HdrHistogram:2.2.2'
 

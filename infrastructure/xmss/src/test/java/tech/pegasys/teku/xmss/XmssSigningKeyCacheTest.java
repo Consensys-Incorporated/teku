@@ -33,7 +33,8 @@ class XmssSigningKeyCacheTest {
   private static final Bytes MESSAGE =
       Bytes.fromHexString("0x" + "ab".repeat(XmssConstants.MESSAGE_SIZE));
   private static final UInt64 FIRST_LEAF = UInt64.ZERO;
-  private static final UInt64 LAST_LEAF = UInt64.valueOf(2047);
+  private static final UInt64 LAST_LEAF =
+      UInt64.valueOf(2 * XmssSigningKey.CACHE_BOTTOM_TREE_LEAVES - 1);
 
   private static XmssSigningKey builtKey;
   private static XmssPublicKey publicKey;
@@ -67,9 +68,9 @@ class XmssSigningKeyCacheTest {
   }
 
   @Test
-  void loadsTheCacheThatLeanVm025Wrote() {
-    // Made with lean-pq 0.25.0, as orb-devnet-1's keys and the caches nodes saved before
-    // eth-xmss-vrf were
+  void refusesTheSmallerBottomTreesOfEarlierCaches() {
+    // Made with lean-pq 0.25.0, over the roots of bottom trees of 2^10 leaves. The key itself is
+    // the same.
     final XmssPublicKey leanVmPublicKey =
         XmssPublicKey.fromHexString(
             "591957a7f64ae94411299c4a8272945053909c48b4a188539d81f604217242a5f2416fa021487790");
@@ -77,11 +78,10 @@ class XmssSigningKeyCacheTest {
         Bytes.fromHexString(
             "00000000ff070000ebcdaa8a4acb3a0bdf7095ecbc98c3ebf46b6361df2d1e2800870f3f5cd1c8eae3ac0bc72a4c5cd3");
 
-    assertThat(publicKey).isEqualTo(leanVmPublicKey);
-    assertThat(cache).isEqualTo(leanVmCache);
-    try (XmssSigningKey loaded =
-        Xmss.loadSigningKey(SECRET_KEY, leanVmPublicKey, leanVmCache).orElseThrow()) {
-      assertThat(Hash.sha256(loaded.sign(UInt64.valueOf(1500), MESSAGE).toBytes()))
+    assertThat(Xmss.loadSigningKey(SECRET_KEY, leanVmPublicKey, leanVmCache)).isEmpty();
+    try (XmssSigningKey key = Xmss.loadSigningKey(SECRET_KEY, FIRST_LEAF, UInt64.valueOf(2047))) {
+      assertThat(key.getPublicKey()).isEqualTo(leanVmPublicKey);
+      assertThat(Hash.sha256(key.sign(UInt64.valueOf(1500), MESSAGE).toBytes()))
           .isEqualTo(
               Bytes32.fromHexString(
                   "129f4bfd9a75a2dfbbe5c90248d75e8be626d89ff2e9eb4f3bfb29e4841b4a27"));
@@ -99,7 +99,8 @@ class XmssSigningKeyCacheTest {
 
   @Test
   void cacheOfAnotherRangeDoesNotLoad() {
-    try (XmssSigningKey other = Xmss.loadSigningKey(SECRET_KEY, FIRST_LEAF, UInt64.valueOf(4095))) {
+    try (XmssSigningKey other =
+        Xmss.loadSigningKey(SECRET_KEY, FIRST_LEAF, LAST_LEAF.plus(LAST_LEAF).plus(1))) {
       assertThat(Xmss.loadSigningKey(SECRET_KEY, publicKey, other.cacheToBytes())).isEmpty();
     }
   }
@@ -127,9 +128,9 @@ class XmssSigningKeyCacheTest {
             .isEqualTo(key.cacheToBytes().size());
       }
     }
-    // The 2^20 leaves of orb-devnet-0's keys, whose caches its devnet publishes (not built here)
+    // The 2^20 leaves of an orb-devnet's keys, whose caches the devnet publishes (not built here)
     assertThat(XmssSigningKey.cacheSize(UInt64.ZERO, UInt64.valueOf((1L << 20) - 1)))
-        .isEqualTo(20_488);
+        .isEqualTo(2_568);
   }
 
   @Test

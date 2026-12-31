@@ -34,14 +34,16 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
  * <p>It signs at whatever leaf of its range it is given. Two different messages signed at one leaf
  * let anyone forge there, so the caller must record a leaf as used before publishing its signature.
  *
- * <p>Safe to share between threads: calls do not wait for each other.
+ * <p>Safe to share between threads. A signature needs the bottom tree its leaf is in, which the
+ * native library keeps for the two used last: the first signature in another one builds it, hashing
+ * its {@value #CACHE_BOTTOM_TREE_LEAVES} leaves.
  */
 public final class XmssSigningKey implements AutoCloseable {
 
   // The layout of eth-xmss-vrf's cache, which cacheSize follows
   private static final int CACHE_HEADER_SIZE = 2 * XmssConstants.LEAF_INDEX_SIZE;
   private static final int CACHE_ROOT_SIZE = 20;
-  static final int CACHE_BOTTOM_TREE_LEAVES = 1 << 10;
+  static final int CACHE_BOTTOM_TREE_LEAVES = 1 << 13;
 
   private final org.ethereum.ethxmssvrf.XmssSecretKey key;
   private final XmssPublicKey publicKey;

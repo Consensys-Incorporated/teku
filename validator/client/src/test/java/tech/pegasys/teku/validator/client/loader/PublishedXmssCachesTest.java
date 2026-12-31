@@ -48,7 +48,7 @@ import tech.pegasys.teku.xmss.XmssSigningKey;
 /** A network's published key caches: one record per account, over the network's leaves. */
 class PublishedXmssCachesTest {
 
-  // Two bottom trees, so a record is small and a key quick to build
+  // Few leaves, so a key is quick to build
   private static final PqKeyRange LEAVES = PqKeyRange.of(0, 2047);
   private static final PqKeyRanges RANGES = new PqKeyRanges(LEAVES, PqKeyRange.of(0, 1023));
   private static final int RECORD_SIZE = XmssSigningKey.cacheSize(LEAVES.first(), LEAVES.last());
