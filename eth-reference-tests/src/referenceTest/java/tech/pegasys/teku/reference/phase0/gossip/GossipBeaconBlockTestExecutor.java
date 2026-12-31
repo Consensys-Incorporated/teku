@@ -142,6 +142,7 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
                 .describedAs(
                     "Expected setup block %s to import successfully", blockEntry.getBlock())
                 .isTrue();
+            ctx.recordImportedBlock(block);
           }
         }
         // Some fixtures pair a setup block with a SignedExecutionPayloadEnvelope (Gloas ePBS)

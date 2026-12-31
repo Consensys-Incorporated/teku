@@ -20,11 +20,11 @@ import static tech.pegasys.teku.reference.TestDataUtils.loadSsz;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.bls.BLSSignatureVerifier;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
@@ -69,7 +69,7 @@ final class GossipTestContext {
   final ForkChoice forkChoice;
   final ExecutionLayerChannelStub executionLayer;
   final StubMetricsSystem metricsSystem;
-  private final Set<Bytes32> fixtureBlockRoots;
+  private final Set<Bytes32> importedBlockRoots = new HashSet<>();
 
   private GossipTestContext(
       final Spec spec,
@@ -78,8 +78,7 @@ final class GossipTestContext {
       final CombinedChainDataClient combinedChainDataClient,
       final ForkChoice forkChoice,
       final ExecutionLayerChannelStub executionLayer,
-      final StubMetricsSystem metricsSystem,
-      final Set<Bytes32> fixtureBlockRoots) {
+      final StubMetricsSystem metricsSystem) {
     this.spec = spec;
     this.anchorPoint = anchorPoint;
     this.recentChainData = recentChainData;
@@ -87,7 +86,7 @@ final class GossipTestContext {
     this.forkChoice = forkChoice;
     this.executionLayer = executionLayer;
     this.metricsSystem = metricsSystem;
-    this.fixtureBlockRoots = fixtureBlockRoots;
+    this.importedBlockRoots.add(anchorPoint.getRoot());
   }
 
   static GossipTestContext create(
@@ -129,8 +128,7 @@ final class GossipTestContext {
         storageSystem.combinedChainDataClient(),
         forkChoice,
         executionLayer,
-        metricsSystem,
-        anchorBlocks.stream().map(SignedBeaconBlock::getRoot).collect(Collectors.toSet()));
+        metricsSystem);
   }
 
   /**
@@ -163,7 +161,12 @@ final class GossipTestContext {
       assertThat(importResult.isSuccessful())
           .describedAs("Expected setup block %s to import successfully", block.getRoot())
           .isTrue();
+      recordImportedBlock(block);
     }
+  }
+
+  void recordImportedBlock(final SignedBeaconBlock block) {
+    importedBlockRoots.add(block.getRoot());
   }
 
   static List<SignedBeaconBlock> loadBlocks(
@@ -258,14 +261,15 @@ final class GossipTestContext {
   }
 
   /**
-   * Adjusts the expected result of a message for a block whose parent was imported from the fixture
-   * and then pruned, because it conflicts with the finalized checkpoint. The spec keeps such blocks
-   * and rejects the message, whereas Teku no longer knows the parent and so ignores the message.
-   * The fixtures allow for this: see {@code setup_store_with_finalized_fork} in consensus-specs.
+   * Adjusts the expected result of a message for a block whose parent was successfully imported
+   * from the fixture and then pruned, because it conflicts with the finalized checkpoint. The spec
+   * keeps such blocks and rejects the message, whereas Teku no longer knows the parent and so
+   * ignores the message. The fixtures allow for this: see {@code setup_store_with_finalized_fork}
+   * in consensus-specs.
    */
   String getExpectedResultForParent(final String expected, final Bytes32 parentRoot) {
     final boolean isParentPruned =
-        fixtureBlockRoots.contains(parentRoot) && !recentChainData.containsBlock(parentRoot);
+        importedBlockRoots.contains(parentRoot) && !recentChainData.containsBlock(parentRoot);
     return expected.equals("reject") && isParentPruned ? "ignore" : expected;
   }
 

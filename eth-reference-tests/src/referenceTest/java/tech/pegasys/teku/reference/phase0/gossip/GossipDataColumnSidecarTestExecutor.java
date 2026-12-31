@@ -111,6 +111,7 @@ public class GossipDataColumnSidecarTestExecutor implements TestExecutor {
         assertThat(importResult.isSuccessful())
             .describedAs("Expected setup block %s to import successfully", blockEntry.getBlock())
             .isTrue();
+        ctx.recordImportedBlock(block);
       }
     }
 
