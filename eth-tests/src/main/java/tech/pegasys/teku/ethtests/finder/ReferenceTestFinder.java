@@ -163,7 +163,9 @@ public class ReferenceTestFinder {
             // TODO-IZAR: Izar's fast confirmation counts only get_fork_choice_indices voters in
             // get_attestation_score, compute_committee_weight_between_slots,
             // get_equivocation_score and get_current_target_score; Teku does not yet
-            "izar - minimal - fast_confirmation/is_one_confirmed - compute_committee_weight_between_slots_matches_fork_choice_weight_inactive_in_balance_source"));
+            "izar - minimal - fast_confirmation/ffg - will_no_conflicting_checkpoint_be_justified_fails_with_new_validator_activated_in_head_state",
+            "izar - minimal - fast_confirmation/is_one_confirmed - compute_committee_weight_between_slots_matches_fork_choice_weight_inactive_in_balance_source",
+            "izar - minimal - fast_confirmation/is_one_confirmed - is_one_confirmed_fails_recently_activated_validator_voting_in_empty_slot"));
   }
 
   private static TestFinder getForkChoiceComplianceTestFinder() {
