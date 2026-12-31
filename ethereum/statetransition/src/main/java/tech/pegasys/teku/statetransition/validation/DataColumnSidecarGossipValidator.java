@@ -269,6 +269,8 @@ public class DataColumnSidecarGossipValidator {
     /*
      * [IGNORE] The sidecar is from a slot greater than the latest finalized slot
      * -- i.e. validate that block_header.slot > compute_start_slot_at_epoch(state.finalized_checkpoint.epoch)
+     * - Fulu: block_header.slot
+     * - Gloas: sidecar.slot
      */
     final Optional<DataColumnSidecarValidationError> maybeSlotFinalizationValidationError =
         dataColumnSidecarUtil.performSlotFinalizationValidation(
