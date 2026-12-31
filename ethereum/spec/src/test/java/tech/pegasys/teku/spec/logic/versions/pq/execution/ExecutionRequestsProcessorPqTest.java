@@ -53,20 +53,14 @@ class ExecutionRequestsProcessorPqTest {
   }
 
   @Test
-  void aConsolidationFillsTheTargetToOneIncrementAboveItsMaximum() {
-    // The target's maximum is 32 ETH and its balance 32 ETH
-    final BeaconState fits = genesis.updated(state -> state.getBalances().setElement(0, eth(1)));
-    final BeaconState overflows =
-        genesis.updated(state -> state.getBalances().setElement(0, eth(1).plus(1)));
+  void aConsolidationMayFillTheTargetAboveItsMaximum() {
+    // The target's maximum is 32 ETH, and both validators have 32 ETH
+    final BeaconStatePq post = consolidate(genesis);
 
-    final BeaconStatePq post = consolidate(fits);
     assertThat(post.getPendingConsolidations()).hasSize(1);
     assertThat(post.getPendingConsolidations().get(0).getSourceIndex()).isZero();
     assertThat(post.getPendingConsolidations().get(0).getTargetIndex()).isEqualTo(1);
     assertThat(post.getValidators().get(0).getExitEpoch()).isNotEqualTo(FAR_FUTURE_EPOCH);
-
-    assertThat(consolidate(overflows)).isEqualTo(overflows);
-    assertThat(consolidate(genesis)).isEqualTo(genesis);
   }
 
   @Test

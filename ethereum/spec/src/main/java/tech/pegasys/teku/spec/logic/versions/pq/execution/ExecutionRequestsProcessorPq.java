@@ -192,7 +192,8 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
 
   /**
    * process_consolidation_request: authorized by the source's execution address, with no switch to
-   * compounding. The target must stay within one increment of its maximum effective balance.
+   * compounding. The balance may exceed the target's maximum effective balance, the sweep withdraws
+   * the excess.
    */
   @Override
   public void processConsolidationRequests(
@@ -223,15 +224,6 @@ public class ExecutionRequestsProcessorPq extends ExecutionRequestsProcessorGloa
       final Validator source = state.getValidators().get(sourceIndex);
       final Validator target = state.getValidators().get(targetIndex);
       if (!isExecutionAddress(source, request.getSourceAddress())) {
-        continue;
-      }
-      final UInt64 consolidatedBalance =
-          state
-              .getBalances()
-              .getElement(sourceIndex)
-              .plus(state.getBalances().getElement(targetIndex));
-      if (consolidatedBalance.isGreaterThan(
-          target.getMaxEffectiveBalance().plus(specConfigPq.getEffectiveBalanceIncrement()))) {
         continue;
       }
       final UInt64 currentEpoch = beaconStateAccessorsPq.getCurrentEpoch(state);
