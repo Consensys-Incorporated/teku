@@ -20,6 +20,8 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -177,12 +179,15 @@ public class TestDefinition {
   /// some reference tests ship a partial `config.yaml` overriding a handful of constants on top of
   /// the builtin config
   private Map<String, Object> readConfigOverrides(final SpecMilestone milestone) {
+    final Map<String, Object> releaseValues = IzarReleaseConfig.overridesFor(this);
     final Path configOverridesYaml = getTestDirectory().resolve("config.yaml");
     if (!Files.exists(configOverridesYaml)) {
-      return Map.of();
+      return releaseValues;
     }
     try (final InputStream in = Files.newInputStream(configOverridesYaml)) {
-      return dropLaterPriorForkEpochs(new YamlConfigReader().readValues(in), milestone);
+      final Map<String, Object> overrides = new HashMap<>(releaseValues);
+      overrides.putAll(dropLaterPriorForkEpochs(new YamlConfigReader().readValues(in), milestone));
+      return Collections.unmodifiableMap(overrides);
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }

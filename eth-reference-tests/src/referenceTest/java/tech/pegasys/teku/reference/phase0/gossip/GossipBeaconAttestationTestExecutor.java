@@ -50,6 +50,7 @@ import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportRe
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.ExecutionPayloadImportResult.FailureReason;
 import tech.pegasys.teku.spec.logic.common.util.AsyncBLSSignatureVerifier;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.statetransition.validation.AttestationValidator;
@@ -224,7 +225,7 @@ public class GossipBeaconAttestationTestExecutor implements TestExecutor {
           loadSsz(
               testDefinition,
               message.getMessage() + ".ssz_snappy",
-              getGossipAttestationSchema(spec));
+              getGossipAttestationSchema(spec, testDefinition.getMilestone()));
 
       final ValidatableAttestation validatableAttestation =
           ValidatableAttestation.fromNetwork(spec, attestation, message.getSubnetId());
@@ -236,13 +237,15 @@ public class GossipBeaconAttestationTestExecutor implements TestExecutor {
     }
   }
 
+  // The test fork's schema rather than the genesis one, since vectors may pin the test fork's epoch
+  // after genesis
   private static AttestationSchema<? extends Attestation> getGossipAttestationSchema(
-      final Spec spec) {
-    if (spec.getGenesisSpec().getMilestone().isGreaterThanOrEqualTo(SpecMilestone.ELECTRA)) {
-      return SchemaDefinitionsElectra.required(spec.getGenesisSchemaDefinitions())
-          .getSingleAttestationSchema();
+      final Spec spec, final SpecMilestone milestone) {
+    final SchemaDefinitions schemaDefinitions = spec.forMilestone(milestone).getSchemaDefinitions();
+    if (milestone.isGreaterThanOrEqualTo(SpecMilestone.ELECTRA)) {
+      return SchemaDefinitionsElectra.required(schemaDefinitions).getSingleAttestationSchema();
     }
-    return spec.getGenesisSchemaDefinitions().getAttestationSchema();
+    return schemaDefinitions.getAttestationSchema();
   }
 
   private static GossipValidationHelper createGossipValidationHelper(

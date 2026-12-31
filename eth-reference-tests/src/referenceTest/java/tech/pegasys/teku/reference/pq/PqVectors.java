@@ -23,19 +23,25 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import tech.pegasys.teku.ethtests.TestFork;
+import tech.pegasys.teku.ethtests.finder.IzarReleaseConfig;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.reference.TestExecutor;
 import tech.pegasys.teku.reference.altair.fork.ForkUpgradeTestExecutor;
 import tech.pegasys.teku.reference.altair.fork.TransitionTestExecutor;
+import tech.pegasys.teku.reference.common.epoch_processing.EpochOperation;
+import tech.pegasys.teku.reference.common.epoch_processing.EpochProcessingTestExecutor;
 import tech.pegasys.teku.reference.common.operations.OperationsTestExecutor;
 import tech.pegasys.teku.reference.fulu.networking.NetworkingTests;
 import tech.pegasys.teku.reference.phase0.forkchoice.ForkChoiceTestExecutor;
 import tech.pegasys.teku.reference.phase0.ssz_static.SszTestExecutor;
 import tech.pegasys.teku.spec.config.YamlConfigReader;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlockHeader;
-import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsSchema;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderDepositRequestPq;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorDepositRequest;
 import tech.pegasys.teku.spec.datastructures.operations.ProposerSlashing;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.BuilderPq;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.PendingValidatorDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitions;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
@@ -80,6 +86,28 @@ public class PqVectors {
               new SszTestExecutor<>(
                   schemas -> executionRequests(schemas).getBuilderPqRegistrationRequestsSchema()))
           .put(
+              "ssz_static/LegacyBuilderDepositRequest",
+              new SszTestExecutor<>(
+                  schemas ->
+                      SchemaDefinitionsHeze.required(schemas).getBuilderDepositRequestSchema()))
+          .put(
+              "ssz_static/LegacyBuilderDepositRequests",
+              new SszTestExecutor<>(
+                  schemas -> executionRequests(schemas).getBuilderDepositRequestsSchema()))
+          .put(
+              "ssz_static/ValidatorDepositRequest",
+              new SszTestExecutor<>(schemas -> ValidatorDepositRequest.SSZ_SCHEMA))
+          .put(
+              "ssz_static/ValidatorDepositRequests",
+              new SszTestExecutor<>(
+                  schemas -> executionRequests(schemas).getValidatorDepositRequestsSchema()))
+          .put(
+              "ssz_static/BuilderDepositRequest",
+              new SszTestExecutor<>(schemas -> BuilderDepositRequestPq.SSZ_SCHEMA))
+          .put(
+              "ssz_static/PendingValidatorDeposit",
+              new SszTestExecutor<>(schemas -> PendingValidatorDeposit.SSZ_SCHEMA))
+          .put(
               "ssz_static/AttestingSet",
               new SszTestExecutor<>(schemas -> pq(schemas).getAttestingSetSchema()))
           .put(
@@ -87,6 +115,12 @@ public class PqVectors {
               new SszTestExecutor<>(
                   schemas -> pq(schemas).getAttestingSetSchema().getIndicesSchema()))
           .put("operations/randao", OperationsTestExecutor.randao())
+          .put(
+              "operations/builder_deposit_request",
+              OperationsTestExecutor.builderDepositRequestPq())
+          .put(
+              "epoch_processing/pending_validator_deposits",
+              new EpochProcessingTestExecutor(EpochOperation.PENDING_DEPOSITS))
           .put("rewards/basic", new RewardsTestExecutorPq())
           .put("rewards/leak", new RewardsTestExecutorPq())
           .put("rewards/random", new RewardsTestExecutorPq())
@@ -104,8 +138,8 @@ public class PqVectors {
     return SchemaDefinitionsPq.required(schemas);
   }
 
-  private static ExecutionRequestsSchema<?> executionRequests(final SchemaDefinitions schemas) {
-    return pq(schemas).getExecutionRequestsSchema();
+  private static ExecutionRequestsSchemaPq executionRequests(final SchemaDefinitions schemas) {
+    return pq(schemas).getExecutionRequestsSchemaPq();
   }
 
   public static boolean isPq(final TestDefinition testDefinition) {
@@ -113,16 +147,19 @@ public class PqVectors {
   }
 
   /**
-   * The constants that a vector's {@code config.yaml} sets, without the fork epochs and versions: a
-   * transition test schedules its forks itself.
+   * The constants that differ from Teku's config in the spec release or in a vector's {@code
+   * config.yaml}, without the fork epochs and versions: a transition test schedules its forks
+   * itself.
    */
   public static Map<String, Object> constantOverrides(final TestDefinition testDefinition) {
+    final Map<String, Object> releaseValues = IzarReleaseConfig.overridesFor(testDefinition);
     final Path config = testDefinition.getTestDirectory().resolve("config.yaml");
     if (!Files.exists(config)) {
-      return Map.of();
+      return releaseValues;
     }
     try (InputStream in = Files.newInputStream(config)) {
-      final Map<String, Object> overrides = new HashMap<>(new YamlConfigReader().readValues(in));
+      final Map<String, Object> overrides = new HashMap<>(releaseValues);
+      overrides.putAll(new YamlConfigReader().readValues(in));
       overrides
           .keySet()
           .removeIf(key -> key.endsWith("_FORK_EPOCH") || key.endsWith("_FORK_VERSION"));

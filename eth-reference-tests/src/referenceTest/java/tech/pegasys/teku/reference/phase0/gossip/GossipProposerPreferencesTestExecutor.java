@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 import java.util.Optional;
+import tech.pegasys.teku.ethtests.finder.IzarReleaseConfig;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.reference.BlsSetting;
@@ -75,7 +76,10 @@ public class GossipProposerPreferencesTestExecutor implements TestExecutor {
     // configured spec for production gossip validation below.
     final Spec setupSpec =
         TestSpecFactory.create(
-            testDefinition.getMilestone(), Eth2Network.fromString(testDefinition.getConfigName()));
+            testDefinition.getMilestone(),
+            Eth2Network.fromString(testDefinition.getConfigName()),
+            __ -> {},
+            IzarReleaseConfig.overridesFor(testDefinition));
     final GossipTestContext ctx =
         GossipTestContext.create(
             setupSpec,

@@ -118,6 +118,14 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
 
     final Map<Bytes32, BlockImportResult> invalidBlockRoots = new HashMap<>();
 
+    // The gas limits of the payloads the spec knows when it validates a bid, by execution block
+    // hash: the ones of its fork choice store, and before v1.7.5 the ones that passed gossip
+    // validation. Teku reads the parent payload's gas limit back out of fork choice, which takes
+    // the zero gas limit of these fixtures' payloads for an unknown one. The older fixtures also
+    // reveal payloads that don't match the bid of their block, which full envelope import rightly
+    // rejects. So the lookup is overridden below to consult this map first.
+    final Map<Bytes32, UInt64> seenExecutionPayloadGasLimits = new ConcurrentHashMap<>();
+
     for (final BlockEntryAndBlock blockEntryAndBlock : blocks) {
       final GossipExecutionPayloadBidMetaData.BlockEntry blockEntry =
           blockEntryAndBlock.blockEntry();
@@ -158,11 +166,14 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
         final Path envelopeFile =
             testDefinition.getTestDirectory().resolve(blockEntry.getPayload() + ".ssz_snappy");
         if (Files.exists(envelopeFile)) {
-          ctx.applyExecutionPayloadToStore(
+          final SignedExecutionPayloadEnvelope signedEnvelope =
               loadSsz(
                   testDefinition,
                   blockEntry.getPayload() + ".ssz_snappy",
-                  envelopeSchema::sszDeserialize));
+                  envelopeSchema::sszDeserialize);
+          ctx.applyExecutionPayloadToStore(signedEnvelope);
+          final ExecutionPayload payload = signedEnvelope.getMessage().getPayload();
+          seenExecutionPayloadGasLimits.put(payload.getBlockHash(), payload.getGasLimit());
         }
       }
     }
@@ -178,15 +189,6 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
     // for the disparity-boundary tests, where blocks must be imported after their slot starts but
     // messages are validated at a time before that slot starts.
     final UInt64[] validationTimeMs = {UInt64.ZERO};
-
-    // Models the spec's seen.execution_payloads: a gossip level cache of payloads that passed
-    // gossip validation, keyed by execution block hash. It is deliberately not the fork choice
-    // store. These fixtures reuse one beacon block across the whole suite while varying the payload
-    // revealed for it, so a payload can be gossip valid while being inconsistent with the bid that
-    // block committed to -- which full envelope import rightly rejects. Teku's production lookup
-    // reads the revealed payload back out of fork choice, so it is overridden here to consult this
-    // cache instead.
-    final Map<Bytes32, UInt64> seenExecutionPayloadGasLimits = new ConcurrentHashMap<>();
 
     // The fixtures declare a finalized checkpoint that replaying their blocks alone never reaches:
     // the chain only runs to slot 16, so epoch processing can finalize at most epoch 0. is_active_

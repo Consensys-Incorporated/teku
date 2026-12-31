@@ -72,6 +72,7 @@ import tech.pegasys.teku.spec.schemas.SchemaDefinitionsCapella;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsElectra;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsHeze;
+import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestation;
 import tech.pegasys.teku.statetransition.attestation.PooledAttestationWithData;
 import tech.pegasys.teku.statetransition.attestation.utils.RewardBasedAttestationSorter;
@@ -108,6 +109,7 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
     EXECUTION_PAYLOAD_BID,
     PAYLOAD_ATTESTATION,
     BUILDER_DEPOSIT_REQUEST,
+    BUILDER_DEPOSIT_REQUEST_PQ,
     BUILDER_EXIT_REQUEST,
     RANDAO,
     VALIDATOR_PQ_REGISTRATION_REQUEST,
@@ -117,6 +119,12 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
   /** PQ's process_randao, which checks the VRF proof in the block body. */
   public static TestExecutor randao() {
     return new OperationsTestExecutor<>("body.ssz_snappy", Operation.RANDAO);
+  }
+
+  /** Izar's process_builder_deposit_request, for deposits of the EIP-8394 contract. */
+  public static TestExecutor builderDepositRequestPq() {
+    return new OperationsTestExecutor<>(
+        "builder_deposit_request.ssz_snappy", Operation.BUILDER_DEPOSIT_REQUEST_PQ);
   }
 
   public static final ImmutableMap<String, TestExecutor> OPERATIONS_TEST_TYPES =
@@ -435,6 +443,17 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
       }
       case BUILDER_DEPOSIT_REQUEST ->
           processBuilderDepositRequest(testDefinition, state, processor);
+      // The file holds one fixed-size request, which is also the SSZ of a list of it
+      case BUILDER_DEPOSIT_REQUEST_PQ ->
+          processor.processBuilderDepositRequestPq(
+              state,
+              loadSsz(
+                      testDefinition,
+                      dataFileName,
+                      SchemaDefinitionsPq.required(schemaDefinitions(testDefinition))
+                          .getExecutionRequestsSchemaPq()
+                          .getBuilderDepositRequestsPqSchema())
+                  .asList());
       case BUILDER_EXIT_REQUEST -> processBuilderExitRequest(testDefinition, state, processor);
       case RANDAO -> {
         final BeaconBlockBody body =
@@ -661,6 +680,7 @@ public class OperationsTestExecutor<T extends SszData> implements TestExecutor {
           EXECUTION_PAYLOAD_BID,
           PAYLOAD_ATTESTATION,
           BUILDER_DEPOSIT_REQUEST,
+          BUILDER_DEPOSIT_REQUEST_PQ,
           BUILDER_EXIT_REQUEST,
           RANDAO,
           VALIDATOR_PQ_REGISTRATION_REQUEST,
