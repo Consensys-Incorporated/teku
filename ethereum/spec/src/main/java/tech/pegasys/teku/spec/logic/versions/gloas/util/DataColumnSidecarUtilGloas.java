@@ -84,10 +84,24 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
     return Optional.empty();
   }
 
+  /**
+   * Perform slot finalization gossip validation checks. Gossip rule: [IGNORE] The sidecar is from a
+   * slot greater than the latest finalized slot -- i.e. validate that sidecar.slot >
+   * compute_start_slot_at_epoch(store.finalized_checkpoint.epoch)
+   *
+   * @param dataColumnSidecar the data column sidecar to validate
+   * @param isSlotFinalized function to check if a slot is finalized
+   * @return validation result, empty if it passes
+   */
   @Override
   public Optional<DataColumnSidecarValidationError> performSlotFinalizationValidation(
       final DataColumnSidecar dataColumnSidecar, final Predicate<UInt64> isSlotFinalized) {
-    // Non applicable for Gloas
+    if (isSlotFinalized.test(dataColumnSidecar.getSlot())) {
+      return Optional.of(
+          DataColumnSidecarValidationError.DataUnavailable.format(
+              "DataColumnSidecar slot %s is too old (slot already finalized). Ignoring",
+              dataColumnSidecar.getSlot()));
+    }
     return Optional.empty();
   }
 
