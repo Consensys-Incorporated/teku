@@ -19,11 +19,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
 import tech.pegasys.teku.networking.eth2.gossip.topics.GossipTopics;
 import tech.pegasys.teku.networking.eth2.rpc.core.encodings.ProtobufEncoder;
+import tech.pegasys.teku.networking.p2p.gossip.PreparedGossipMessage;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
@@ -149,5 +152,42 @@ public class SszSnappyGossipEncodingTest {
                     Bytes.wrap(new byte[512]),
                     new StatusMessageSchemaPhase0()))
         .isInstanceOf(DecodingException.class);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = SpecMilestone.class,
+      names = {"PHASE0", "ALTAIR", "FULU"})
+  public void messageIdOfAnUnsubscribedTopicIsTheOneSubscribersCompute(
+      final SpecMilestone milestone) {
+    // A node publishes to topics it isn't subscribed to, such as those of the data columns outside
+    // its custody, and advertises the message by this id
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(1);
+    final Bytes data = encoding.encode(block);
+    final Eth2PreparedGossipMessageFactory factory =
+        encoding.createPreparedGossipMessageFactory(__ -> Optional.of(milestone));
+
+    final PreparedGossipMessage unsubscribed =
+        factory.create(topicName, data, spec.getNetworkingConfig(), Optional.empty());
+    final PreparedGossipMessage subscribed =
+        factory.create(
+            topicName, data, signedBeaconBlockSchema, spec.getNetworkingConfig(), Optional.empty());
+
+    assertThat(unsubscribed.getMessageId()).isEqualTo(subscribed.getMessageId());
+  }
+
+  @Test
+  public void messageIdOfAnUnsubscribedTopicIsOfInvalidSnappyWhenItIs() {
+    final Bytes data = Bytes.fromHexString("0xB1AB1A");
+
+    final PreparedGossipMessage message =
+        encoding
+            .createPreparedGossipMessageFactory(__ -> Optional.of(SpecMilestone.ALTAIR))
+            .create(topicName, data, spec.getNetworkingConfig(), Optional.empty());
+
+    assertThat(message.getMessageId())
+        .isEqualTo(
+            new MessageIdCalculatorAltair(data, topicName, spec.getNetworkingConfig())
+                .getInvalidMessageId());
   }
 }

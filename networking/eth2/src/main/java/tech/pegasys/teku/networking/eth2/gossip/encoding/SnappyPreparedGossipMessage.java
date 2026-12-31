@@ -41,7 +41,7 @@ import tech.pegasys.teku.spec.config.NetworkingSpecConfig;
  */
 class SnappyPreparedGossipMessage implements PreparedGossipMessage {
   private final Bytes compressedData;
-  private final SszSchema<?> valueType;
+  private final SszLengthBounds lengthBounds;
   private final Uncompressor snappyCompressor;
   private final MessageIdCalculator messageIdCalculator;
   private final NetworkingSpecConfig networkingConfig;
@@ -50,18 +50,24 @@ class SnappyPreparedGossipMessage implements PreparedGossipMessage {
   private final Supplier<MessageIdAndPrefix> messageIdAndPrefix =
       Suppliers.memoize(this::computeMessageIdAndPrefix);
 
+  /**
+   * A message of a topic the node isn't subscribed to, so its type isn't known. Its id is still
+   * that of its uncompressed payload: peers ask for a message the node publishes by the id it
+   * advertises.
+   */
   static SnappyPreparedGossipMessage createUnknown(
       final String topic,
       final Bytes compressedData,
       final ForkDigestToMilestone forkDigestToMilestone,
+      final Uncompressor snappyCompressor,
       final NetworkingSpecConfig networkingConfig,
       final Optional<UInt64> arrivalTimestamp) {
     return new SnappyPreparedGossipMessage(
         topic,
         compressedData,
         forkDigestToMilestone,
-        null,
-        null,
+        SszLengthBounds.ofBytes(0, networkingConfig.getMaxPayloadSize()),
+        snappyCompressor,
         networkingConfig,
         arrivalTimestamp);
   }
@@ -78,7 +84,7 @@ class SnappyPreparedGossipMessage implements PreparedGossipMessage {
         topic,
         compressedData,
         forkDigestToMilestone,
-        valueType,
+        valueType.getNetworkSszLengthBounds(),
         snappyCompressor,
         networkingConfig,
         arrivalTimestamp);
@@ -88,12 +94,12 @@ class SnappyPreparedGossipMessage implements PreparedGossipMessage {
       final String topic,
       final Bytes compressedData,
       final ForkDigestToMilestone forkDigestToMilestone,
-      final SszSchema<?> valueType,
+      final SszLengthBounds lengthBounds,
       final Uncompressor snappyCompressor,
       final NetworkingSpecConfig networkingConfig,
       final Optional<UInt64> arrivalTimestamp) {
     this.compressedData = compressedData;
-    this.valueType = valueType;
+    this.lengthBounds = lengthBounds;
     this.snappyCompressor = snappyCompressor;
     this.networkingConfig = networkingConfig;
     this.messageIdCalculator =
@@ -127,12 +133,9 @@ class SnappyPreparedGossipMessage implements PreparedGossipMessage {
   @Override
   public DecodedMessageResult getDecodedMessage() {
     try {
-      if (valueType == null) {
-        return DecodedMessageResult.failed();
-      } else {
-        final Bytes decodedMessage = uncompressPayload(networkingConfig.getMaxPayloadSize());
-        return DecodedMessageResult.successful(decodedMessage);
-      }
+      return DecodedMessageResult.successful(
+          snappyCompressor.uncompress(
+              compressedData, lengthBounds, networkingConfig.getMaxPayloadSize()));
     } catch (DecodingException e) {
       return DecodedMessageResult.failed(e);
     }
@@ -141,11 +144,6 @@ class SnappyPreparedGossipMessage implements PreparedGossipMessage {
   @Override
   public Bytes getOriginalMessage() {
     return compressedData;
-  }
-
-  private Bytes uncompressPayload(final long maxUncompressedLength) throws DecodingException {
-    return snappyCompressor.uncompress(
-        compressedData, valueType.getNetworkSszLengthBounds(), maxUncompressedLength);
   }
 
   @Override
