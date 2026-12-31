@@ -1,4 +1,4 @@
-version: v1.7.3
+version: v1.7.4
 style: full
 
 specrefs:
@@ -42,8 +42,6 @@ specrefs:
       # Not implemented: izar
       - DOMAIN_ORBIT#izar
       - LEGACY_DEPOSIT_PUBKEY_DOMAIN#izar
-      - LEGACY_VRF_ROOT_DOMAIN#izar
-      - LEGACY_XMSS_PUBKEY_DOMAIN#izar
       - PARTICIPATION_FLAG_WEIGHTS_IZAR#izar
       - TIMELY_HEAD_WEIGHT_IZAR#izar
       - TIMELY_SOURCE_WEIGHT_IZAR#izar
@@ -58,8 +56,6 @@ specrefs:
       # Not implemented: izar
       - DOMAIN_ORBIT#izar
       - LEGACY_DEPOSIT_PUBKEY_DOMAIN#izar
-      - LEGACY_VRF_ROOT_DOMAIN#izar
-      - LEGACY_XMSS_PUBKEY_DOMAIN#izar
       - PARTICIPATION_FLAG_WEIGHTS_IZAR#izar
       - TIMELY_HEAD_WEIGHT_IZAR#izar
       - TIMELY_SOURCE_WEIGHT_IZAR#izar
@@ -372,7 +368,6 @@ specrefs:
       - compute_deposit_vrf_root#izar
       - compute_fork_version#izar
       - compute_honest_ffg_support_for_current_target#izar
-      - compute_legacy_vrf_root#izar
       - compute_legacy_xmss_pubkey#izar
       - compute_new_state_root#izar
       - compute_on_chain_aggregate#izar
