@@ -26,6 +26,7 @@ import tech.pegasys.teku.infrastructure.ssz.primitive.SszBytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszUInt64;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
+import tech.pegasys.teku.spec.SpecMilestone;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.interop.GenesisStateBuilder;
 import tech.pegasys.teku.spec.datastructures.operations.DepositData;
@@ -98,6 +99,25 @@ class EpochProcessorHezeTest {
 
     assertThat(postState.getValidators().size()).isEqualTo(preState.getValidators().size());
     assertThat(postState.getBalances()).isEqualTo(preState.getBalances());
+  }
+
+  @Test
+  void applyPendingDeposits_shouldCreateNewValidatorWithBlsCredentialsDepositedBeforeHeze() {
+    final Spec forkSpec = TestSpecFactory.createMinimalWithHezeForkEpoch(UInt64.ONE);
+    final BeaconState preState = activeState();
+    // At slot 0, a Gloas slot
+    final PendingDeposit deposit =
+        signedDeposit(dataStructureUtil.randomBlsWithdrawalCredentials());
+
+    final BeaconState postState =
+        preState.updated(
+            state ->
+                forkSpec
+                    .forMilestone(SpecMilestone.HEZE)
+                    .getEpochProcessor()
+                    .applyPendingDeposits(state, deposit));
+
+    assertThat(postState.getValidators().size()).isEqualTo(preState.getValidators().size() + 1);
   }
 
   @Test

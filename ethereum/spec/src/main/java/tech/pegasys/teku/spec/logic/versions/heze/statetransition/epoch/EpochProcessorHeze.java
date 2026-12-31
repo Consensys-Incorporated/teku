@@ -15,6 +15,7 @@ package tech.pegasys.teku.spec.logic.versions.heze.statetransition.epoch;
 
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.spec.config.SpecConfigGloas;
+import tech.pegasys.teku.spec.config.SpecConfigHeze;
 import tech.pegasys.teku.spec.constants.WithdrawalPrefixes;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
@@ -58,14 +59,17 @@ public class EpochProcessorHeze extends EpochProcessorGloas {
   /**
    * apply_pending_deposit
    *
-   * <p>EIP-8365: deposits that would create a new validator with BLS withdrawal credentials are
-   * skipped without a refund, including deposits submitted before Heze. Top-ups to existing
-   * validators are unaffected.
+   * <p>EIP-8365: deposits submitted from Heze on that would create a new validator with BLS
+   * withdrawal credentials are skipped without a refund. Deposits submitted before Heze and top-ups
+   * to existing validators are unaffected.
    */
   @Override
   public void applyPendingDeposits(final MutableBeaconState state, final PendingDeposit deposit) {
     if (validatorsUtil.getValidatorIndex(state, deposit.getPublicKey()).isEmpty()
-        && hasBlsWithdrawalCredentials(deposit)) {
+        && hasBlsWithdrawalCredentials(deposit)
+        && miscHelpers
+            .computeEpochAtSlot(deposit.getSlot())
+            .isGreaterThanOrEqualTo(SpecConfigHeze.required(specConfig).getHezeForkEpoch())) {
       return;
     }
     super.applyPendingDeposits(state, deposit);
