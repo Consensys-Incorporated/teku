@@ -25,6 +25,7 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionR
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsHeze;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsPq;
 
 public interface ExecutionRequests extends SszContainer {
 
@@ -59,6 +60,10 @@ public interface ExecutionRequests extends SszContainer {
   }
 
   default Optional<ExecutionRequestsHeze> toVersionHeze() {
+    return Optional.empty();
+  }
+
+  default Optional<ExecutionRequestsPq> toVersionPq() {
     return Optional.empty();
   }
 }

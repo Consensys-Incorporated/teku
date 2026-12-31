@@ -35,6 +35,8 @@ public class PqBuilder extends BaseForkBuilder
   private Integer maxOrbitAttestationSignaturesPerBlock;
   private Integer maxAttestationsIzar;
   private Integer maxAttestationSignaturesPerBlock;
+  private Integer maxLegacyBuilderDepositRequestsPerPayload;
+  private Integer maxValidatorDepositRequestsPerPayload;
   private UInt64 maxEffectiveBalanceIzar;
   private Integer unregisteredValidatorWithdrawabilityDelay;
   private Integer coreSize;
@@ -59,6 +61,8 @@ public class PqBuilder extends BaseForkBuilder
             maxOrbitAttestationSignaturesPerBlock,
             maxAttestationsIzar,
             maxAttestationSignaturesPerBlock,
+            maxLegacyBuilderDepositRequestsPerPayload,
+            maxValidatorDepositRequestsPerPayload,
             maxEffectiveBalanceIzar,
             unregisteredValidatorWithdrawabilityDelay,
             coreSize,
@@ -103,6 +107,20 @@ public class PqBuilder extends BaseForkBuilder
       final Integer maxAttestationSignaturesPerBlock) {
     checkNotNull(maxAttestationSignaturesPerBlock);
     this.maxAttestationSignaturesPerBlock = maxAttestationSignaturesPerBlock;
+    return this;
+  }
+
+  public PqBuilder maxLegacyBuilderDepositRequestsPerPayload(
+      final Integer maxLegacyBuilderDepositRequestsPerPayload) {
+    checkNotNull(maxLegacyBuilderDepositRequestsPerPayload);
+    this.maxLegacyBuilderDepositRequestsPerPayload = maxLegacyBuilderDepositRequestsPerPayload;
+    return this;
+  }
+
+  public PqBuilder maxValidatorDepositRequestsPerPayload(
+      final Integer maxValidatorDepositRequestsPerPayload) {
+    checkNotNull(maxValidatorDepositRequestsPerPayload);
+    this.maxValidatorDepositRequestsPerPayload = maxValidatorDepositRequestsPerPayload;
     return this;
   }
 
@@ -172,6 +190,9 @@ public class PqBuilder extends BaseForkBuilder
     constants.put("maxOrbitAttestationSignaturesPerBlock", maxOrbitAttestationSignaturesPerBlock);
     constants.put("maxAttestationsIzar", maxAttestationsIzar);
     constants.put("maxAttestationSignaturesPerBlock", maxAttestationSignaturesPerBlock);
+    constants.put(
+        "maxLegacyBuilderDepositRequestsPerPayload", maxLegacyBuilderDepositRequestsPerPayload);
+    constants.put("maxValidatorDepositRequestsPerPayload", maxValidatorDepositRequestsPerPayload);
     constants.put("maxEffectiveBalanceIzar", maxEffectiveBalanceIzar);
     constants.put(
         "unregisteredValidatorWithdrawabilityDelay", unregisteredValidatorWithdrawabilityDelay);

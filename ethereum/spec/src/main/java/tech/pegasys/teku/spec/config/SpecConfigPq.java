@@ -44,6 +44,11 @@ public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
 
   int getMaxOrbitAttestationSignaturesPerBlock();
 
+  // Preset: execution requests
+  int getMaxLegacyBuilderDepositRequestsPerPayload();
+
+  int getMaxValidatorDepositRequestsPerPayload();
+
   // Config
   int getUnregisteredValidatorWithdrawabilityDelay();
 

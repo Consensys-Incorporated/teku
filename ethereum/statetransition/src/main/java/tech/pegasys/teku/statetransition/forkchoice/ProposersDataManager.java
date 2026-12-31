@@ -488,6 +488,7 @@ public class ProposersDataManager implements SlotEventsChannel, ValidatorIsConne
             executionPayload ->
                 executionPayload
                     .map(SignedBlindedExecutionPayloadEnvelope::getExecutionRequests)
+                    .map(requests -> spec.getParentExecutionRequestsForSlot(blockSlot, requests))
                     .orElseThrow(
                         () ->
                             new IllegalStateException(

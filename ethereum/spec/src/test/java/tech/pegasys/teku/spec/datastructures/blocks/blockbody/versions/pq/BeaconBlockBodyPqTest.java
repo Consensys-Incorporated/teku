@@ -38,7 +38,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBody;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.gloas.BeaconBlockBodyGloas;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBidSchema;
-import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ExecutionRequestsSchemaHeze;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.operations.AttesterSlashingSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.AttestationPqSchema;
 import tech.pegasys.teku.spec.datastructures.operations.versions.pq.IndexedAttestationPqSchema;
@@ -56,8 +56,8 @@ class BeaconBlockBodyPqTest {
   private final SignedExecutionPayloadBidSchema bidSchema =
       new SignedExecutionPayloadBidSchema(
           registry, "SignedExecutionPayloadBidPq", SszXmssSignatureSchema.INSTANCE);
-  private final ExecutionRequestsSchemaHeze requestsSchema =
-      new ExecutionRequestsSchemaHeze(registry, "ExecutionRequestsPq");
+  private final ExecutionRequestsSchemaPq requestsSchema =
+      new ExecutionRequestsSchemaPq(registry, "ExecutionRequestsPq");
   private final BeaconBlockBodySchemaPq schema =
       new BeaconBlockBodySchemaPq(
           "BeaconBlockBodyPq",

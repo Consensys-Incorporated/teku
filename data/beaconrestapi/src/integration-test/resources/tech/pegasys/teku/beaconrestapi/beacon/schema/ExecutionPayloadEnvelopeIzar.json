@@ -7,7 +7,7 @@
       "$ref" : "#/components/schemas/ExecutionPayloadGloas"
     },
     "execution_requests" : {
-      "$ref" : "#/components/schemas/ExecutionRequestsHeze"
+      "$ref" : "#/components/schemas/ExecutionRequestsIzar"
     },
     "builder_index" : {
       "type" : "string",

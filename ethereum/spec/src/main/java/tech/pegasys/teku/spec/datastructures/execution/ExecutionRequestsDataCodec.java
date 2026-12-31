@@ -23,6 +23,8 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderDep
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExitRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsPq;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 
 /*
  Implement the rules for decoding and hashing execution requests according to https://eips.ethereum.org/EIPS/eip-7685
@@ -42,6 +44,9 @@ public class ExecutionRequestsDataCodec {
    * @return an ExecutionRequests object with the requests
    */
   public ExecutionRequests decode(final List<Bytes> executionRequests) {
+    if (executionRequestsSchema instanceof ExecutionRequestsSchemaPq executionRequestsSchemaPq) {
+      return executionRequestsSchemaPq.decodeRequests(executionRequests);
+    }
     final ExecutionRequestsBuilder executionRequestsBuilder =
         executionRequestsSchema.createBuilder();
 
@@ -127,6 +132,10 @@ public class ExecutionRequestsDataCodec {
    * @return list of encoded execution requests
    */
   public List<Bytes> encode(final ExecutionRequests executionRequests) {
+    if (executionRequestsSchema instanceof ExecutionRequestsSchemaPq executionRequestsSchemaPq) {
+      return executionRequestsSchemaPq.encodeRequests(
+          ExecutionRequestsPq.required(executionRequests));
+    }
     final List<Bytes> executionRequestsData = new ArrayList<>();
     final List<DepositRequest> deposits = executionRequests.getDeposits();
     if (!deposits.isEmpty()) {

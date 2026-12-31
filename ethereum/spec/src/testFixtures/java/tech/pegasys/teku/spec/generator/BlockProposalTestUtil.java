@@ -263,6 +263,7 @@ public class BlockProposalTestUtil {
       final UInt64 newSlot, final UInt64 parentSlot) {
     return Optional.ofNullable(executionPayloadProposalDataCache.get(parentSlot))
         .map(ExecutionPayloadProposalData::executionRequests)
+        .map(requests -> spec.getParentExecutionRequestsForSlot(newSlot, requests))
         .orElseGet(() -> dataStructureUtil.emptyExecutionRequests(newSlot));
   }
 

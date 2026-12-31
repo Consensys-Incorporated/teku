@@ -85,7 +85,10 @@ import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadBlockHash
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionPayloadHeader;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
+import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsSchema;
 import tech.pegasys.teku.spec.datastructures.execution.versions.capella.Withdrawal;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsPq;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsSchemaPq;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
 import tech.pegasys.teku.spec.datastructures.forkchoice.MutableStore;
@@ -1135,6 +1138,22 @@ public class Spec {
     return atState(state)
         .getWithdrawalsHelpers()
         .map(withdrawalsHelpers -> withdrawalsHelpers.getExpectedWithdrawals(state).withdrawals());
+  }
+
+  /**
+   * Non-spec: the requests of a full parent as the type of the block at {@code slot}. From Izar, a
+   * parent from before the upgrade has Heze's, which the proposer converts.
+   */
+  public ExecutionRequests getParentExecutionRequestsForSlot(
+      final UInt64 slot, final ExecutionRequests parentExecutionRequests) {
+    final ExecutionRequestsSchema<?> schema =
+        SchemaDefinitionsGloas.required(atSlot(slot).getSchemaDefinitions())
+            .getExecutionRequestsSchema();
+    if (parentExecutionRequests instanceof ExecutionRequestsPq
+        || !(schema instanceof ExecutionRequestsSchemaPq schemaPq)) {
+      return parentExecutionRequests;
+    }
+    return schemaPq.fromPreFork(parentExecutionRequests);
   }
 
   /**

@@ -26,6 +26,8 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   private final int maxOrbitAttestationSignaturesPerBlock;
   private final int maxAttestationsIzar;
   private final int maxAttestationSignaturesPerBlock;
+  private final int maxLegacyBuilderDepositRequestsPerPayload;
+  private final int maxValidatorDepositRequestsPerPayload;
   private final UInt64 maxEffectiveBalanceIzar;
   private final int unregisteredValidatorWithdrawabilityDelay;
   private final int coreSize;
@@ -41,6 +43,8 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       final int maxOrbitAttestationSignaturesPerBlock,
       final int maxAttestationsIzar,
       final int maxAttestationSignaturesPerBlock,
+      final int maxLegacyBuilderDepositRequestsPerPayload,
+      final int maxValidatorDepositRequestsPerPayload,
       final UInt64 maxEffectiveBalanceIzar,
       final int unregisteredValidatorWithdrawabilityDelay,
       final int coreSize,
@@ -54,6 +58,8 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     this.maxOrbitAttestationSignaturesPerBlock = maxOrbitAttestationSignaturesPerBlock;
     this.maxAttestationsIzar = maxAttestationsIzar;
     this.maxAttestationSignaturesPerBlock = maxAttestationSignaturesPerBlock;
+    this.maxLegacyBuilderDepositRequestsPerPayload = maxLegacyBuilderDepositRequestsPerPayload;
+    this.maxValidatorDepositRequestsPerPayload = maxValidatorDepositRequestsPerPayload;
     this.maxEffectiveBalanceIzar = maxEffectiveBalanceIzar;
     this.unregisteredValidatorWithdrawabilityDelay = unregisteredValidatorWithdrawabilityDelay;
     this.coreSize = coreSize;
@@ -95,6 +101,16 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   @Override
   public int getMaxAttestationSignaturesPerBlock() {
     return maxAttestationSignaturesPerBlock;
+  }
+
+  @Override
+  public int getMaxLegacyBuilderDepositRequestsPerPayload() {
+    return maxLegacyBuilderDepositRequestsPerPayload;
+  }
+
+  @Override
+  public int getMaxValidatorDepositRequestsPerPayload() {
+    return maxValidatorDepositRequestsPerPayload;
   }
 
   @Override
@@ -147,6 +163,9 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         && maxOrbitAttestationSignaturesPerBlock == that.maxOrbitAttestationSignaturesPerBlock
         && maxAttestationsIzar == that.maxAttestationsIzar
         && maxAttestationSignaturesPerBlock == that.maxAttestationSignaturesPerBlock
+        && maxLegacyBuilderDepositRequestsPerPayload
+            == that.maxLegacyBuilderDepositRequestsPerPayload
+        && maxValidatorDepositRequestsPerPayload == that.maxValidatorDepositRequestsPerPayload
         && maxEffectiveBalanceIzar.equals(that.maxEffectiveBalanceIzar)
         && unregisteredValidatorWithdrawabilityDelay
             == that.unregisteredValidatorWithdrawabilityDelay
@@ -166,6 +185,8 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         maxOrbitAttestationSignaturesPerBlock,
         maxAttestationsIzar,
         maxAttestationSignaturesPerBlock,
+        maxLegacyBuilderDepositRequestsPerPayload,
+        maxValidatorDepositRequestsPerPayload,
         maxEffectiveBalanceIzar,
         unregisteredValidatorWithdrawabilityDelay,
         coreSize,

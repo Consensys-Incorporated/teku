@@ -109,7 +109,7 @@ class GenesisStateBuilderPqTest {
     assertThat(genesis.getLatestBlockHeader().getBodyRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0x854ea7eb2d767cb882e599cc5a0b44b5578091f1889f50714930ea183644472c"));
+                "0x4300be756c88a7506d939237ca264f685a8d50d406ffe17db3e18a4f0dcdd9c7"));
     assertThat(genesis.getRandaoMixes().getElement(0)).isEqualTo(PqTestGenesis.RANDAO_MIX);
   }
 

@@ -201,6 +201,9 @@ import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.BuilderExi
 import tech.pegasys.teku.spec.datastructures.execution.versions.gloas.ExecutionPayloadGloas;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.BuilderPqRegistrationRequest;
 import tech.pegasys.teku.spec.datastructures.execution.versions.heze.ValidatorPqRegistrationRequest;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.BuilderDepositRequestPq;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsBuilderPq;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ValidatorDepositRequest;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoiceNode;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus;
 import tech.pegasys.teku.spec.datastructures.forkchoice.VoteTracker;
@@ -3630,16 +3633,36 @@ public final class DataStructureUtil {
   }
 
   public ExecutionRequestsBuilder randomExecutionRequestsBuilder(final UInt64 slot) {
-    return getElectraSchemaDefinitions(slot)
-        .getExecutionRequestsSchema()
-        .createBuilder()
-        .deposits(randomDepositRequests())
-        .withdrawals(randomWithdrawalRequests())
-        .consolidations(randomConsolidationRequests())
-        .builderDeposits(this::randomBuilderDepositRequests)
-        .builderExits(this::randomBuilderExitRequests)
-        .validatorPqRegistrations(() -> List.of(randomValidatorPqRegistrationRequest()))
-        .builderPqRegistrations(() -> List.of(randomBuilderPqRegistrationRequest()));
+    final ExecutionRequestsBuilder builder =
+        getElectraSchemaDefinitions(slot)
+            .getExecutionRequestsSchema()
+            .createBuilder()
+            .deposits(randomDepositRequests())
+            .withdrawals(randomWithdrawalRequests())
+            .consolidations(randomConsolidationRequests())
+            .builderDeposits(this::randomBuilderDepositRequests)
+            .builderExits(this::randomBuilderExitRequests)
+            .validatorPqRegistrations(() -> List.of(randomValidatorPqRegistrationRequest()))
+            .builderPqRegistrations(() -> List.of(randomBuilderPqRegistrationRequest()));
+    if (builder instanceof ExecutionRequestsBuilderPq builderPq) {
+      builderPq
+          .validatorDeposits(List.of(randomValidatorDepositRequest()))
+          .builderDepositsPq(List.of(randomBuilderDepositRequestPq()));
+    }
+    return builder;
+  }
+
+  public ValidatorDepositRequest randomValidatorDepositRequest() {
+    return new ValidatorDepositRequest(
+        randomXmssPublicKey(),
+        randomVrfRoot(),
+        randomEth1Address(),
+        randomUInt64(),
+        randomUInt64());
+  }
+
+  public BuilderDepositRequestPq randomBuilderDepositRequestPq() {
+    return new BuilderDepositRequestPq(randomXmssPublicKey(), randomEth1Address(), randomUInt64());
   }
 
   public ValidatorPqRegistrationRequest randomValidatorPqRegistrationRequest() {

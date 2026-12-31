@@ -37,10 +37,12 @@ import tech.pegasys.teku.spec.datastructures.blocks.blockbody.versions.pq.Beacon
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.SignedExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequests;
 import tech.pegasys.teku.spec.datastructures.execution.ExecutionRequestsDataCodec;
+import tech.pegasys.teku.spec.datastructures.execution.versions.pq.ExecutionRequestsPq;
 import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.operations.IndexedAttestationLight;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.MutableBeaconState;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.BeaconStateGloas;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
 import tech.pegasys.teku.spec.logic.common.helpers.BeaconStateMutators.ValidatorExitContext;
 import tech.pegasys.teku.spec.logic.common.operations.validation.OperationValidator;
@@ -114,6 +116,26 @@ public class BlockProcessorPq extends BlockProcessorGloas {
     this.predicatesPq = predicates;
     this.beaconStateAccessorsPq = beaconStateAccessors;
     this.executionRequestsProcessorPq = executionRequestsProcessor;
+  }
+
+  // process_parent_execution_payload: the bid of a FULL parent from before the upgrade commits to
+  // Heze's ExecutionRequests, which have no requests of the EIP-8394 deposit contract
+  @Override
+  protected Bytes32 computeParentExecutionRequestsRoot(
+      final BeaconStateGloas state, final ExecutionRequests requests)
+      throws BlockProcessingException {
+    final ExecutionRequestsPq requestsPq = ExecutionRequestsPq.required(requests);
+    if (miscHelpers
+        .computeEpochAtSlot(state.getLatestExecutionPayloadBid().getSlot())
+        .isGreaterThanOrEqualTo(specConfigPq.getIzarForkEpoch())) {
+      return requestsPq.hashTreeRoot();
+    }
+    if (!requestsPq.getValidatorDeposits().isEmpty()
+        || !requestsPq.getBuilderDepositsPq().isEmpty()) {
+      throw new BlockProcessingException(
+          "The payload of a parent from before the Izar upgrade has no validator deposit or builder deposit requests of the new deposit contract");
+    }
+    return requestsPq.getSchema().computePreForkRoot(requestsPq);
   }
 
   // apply_parent_execution_payload: PQ registrations are no longer processed

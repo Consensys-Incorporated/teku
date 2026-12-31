@@ -23,6 +23,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.infrastructure.async.SafeFuture.completedFuture;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 import static tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus.PAYLOAD_STATUS_EMPTY;
 import static tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL;
 import static tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus.PAYLOAD_STATUS_PENDING;
@@ -91,22 +92,7 @@ class DefaultExecutionPayloadManagerTest {
   private Optional<SignedExecutionPayloadEnvelope> publishedExecutionPayload = Optional.empty();
 
   private final DefaultExecutionPayloadManager executionPayloadManager =
-      new DefaultExecutionPayloadManager(
-          spec,
-          timeProvider,
-          asyncRunner,
-          executionPayloadGossipValidator,
-          forkChoice,
-          executionLayer,
-          receivedExecutionPayloadEventsChannelPublisher,
-          recentChainData,
-          new PoolFactory(new StubMetricsSystem())
-              .createPendingPoolForExecutionPayloads(spec, MAX_PENDING_EXECUTION_PAYLOADS),
-          blockRootsWithInvalidExecutionPayload,
-          executionPayload -> {
-            publishedExecutionPayload = Optional.of(executionPayload);
-            return SafeFuture.COMPLETE;
-          });
+      createExecutionPayloadManager(spec);
 
   private final SignedExecutionPayloadEnvelope signedExecutionPayload =
       dataStructureUtil.randomSignedExecutionPayloadEnvelope(42);
@@ -145,6 +131,28 @@ class DefaultExecutionPayloadManagerTest {
 
     assertThat(result).isCompletedWithValue(parentExecutionPayload.getExecutionRequests());
     verify(recentChainData).retrieveSignedBlindedExecutionPayloadByBlockRoot(parentRoot);
+  }
+
+  @Test
+  public void getParentExecutionRequests_shouldConvertRequestsOfAFullParentFromBeforeIzar() {
+    final Spec izarSpec = TestSpecFactory.createMinimalWithIzarForkEpoch(UInt64.ONE);
+    final UInt64 firstIzarSlot = izarSpec.computeStartSlotAtEpoch(UInt64.ONE);
+    final Bytes32 parentRoot = dataStructureUtil.randomBytes32();
+    final SignedBlindedExecutionPayloadEnvelope parentExecutionPayload =
+        new DataStructureUtil(izarSpec)
+            .randomSignedBlindedExecutionPayloadEnvelope(firstIzarSlot.minus(1).longValue());
+    when(recentChainData.retrieveSignedBlindedExecutionPayloadByBlockRoot(parentRoot))
+        .thenReturn(completedFuture(Optional.of(parentExecutionPayload)));
+
+    final SafeFuture<ExecutionRequests> result =
+        createExecutionPayloadManager(izarSpec)
+            .getParentExecutionRequestsForBlock(firstIzarSlot, parentRoot, PAYLOAD_STATUS_FULL);
+
+    assertThat(result)
+        .isCompletedWithValue(
+            izarSpec.getParentExecutionRequestsForSlot(
+                firstIzarSlot, parentExecutionPayload.getExecutionRequests()));
+    assertThat(safeJoin(result).toVersionPq()).isPresent();
   }
 
   @Test
@@ -996,5 +1004,24 @@ class DefaultExecutionPayloadManagerTest {
             executionPayloadManager.isExecutionPayloadSeenBeforeDeadline(
                 executionPayload.getBeaconBlockRoot()))
         .isFalse();
+  }
+
+  private DefaultExecutionPayloadManager createExecutionPayloadManager(final Spec spec) {
+    return new DefaultExecutionPayloadManager(
+        spec,
+        timeProvider,
+        asyncRunner,
+        executionPayloadGossipValidator,
+        forkChoice,
+        executionLayer,
+        receivedExecutionPayloadEventsChannelPublisher,
+        recentChainData,
+        new PoolFactory(new StubMetricsSystem())
+            .createPendingPoolForExecutionPayloads(spec, MAX_PENDING_EXECUTION_PAYLOADS),
+        blockRootsWithInvalidExecutionPayload,
+        executionPayload -> {
+          publishedExecutionPayload = Optional.of(executionPayload);
+          return SafeFuture.COMPLETE;
+        });
   }
 }

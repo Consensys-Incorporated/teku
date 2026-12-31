@@ -29,7 +29,6 @@ import tech.pegasys.teku.spec.logic.versions.pq.execution.ExecutionRequestsProce
 import tech.pegasys.teku.spec.logic.versions.pq.statetransition.epoch.EpochProcessorPq;
 import tech.pegasys.teku.spec.logic.versions.pq.util.AttestationUtilPq;
 import tech.pegasys.teku.spec.networks.Eth2Network;
-import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 
@@ -96,16 +95,23 @@ class PqSpecTest {
   }
 
   @Test
-  void izarTakesHezesExecutionRequests() {
+  void onlyTheRequestsOfAParentFromBeforeIzarAreConvertedForAnIzarBlock() {
     final Spec spec = TestSpecFactory.createMinimalWithIzarForkEpoch(UInt64.ONE);
-    final ExecutionRequests hezeRequests =
-        new DataStructureUtil(spec).randomExecutionRequests(UInt64.ZERO);
+    final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
+    final UInt64 hezeSlot = UInt64.ZERO;
+    final UInt64 izarSlot = spec.computeStartSlotAtEpoch(UInt64.ONE);
+    final ExecutionRequests hezeRequests = dataStructureUtil.randomExecutionRequests(hezeSlot);
+    final ExecutionRequests izarRequests = dataStructureUtil.randomExecutionRequests(izarSlot);
 
-    // A full Heze parent's requests go into the first Izar block as they are
-    assertThat(
-            SchemaDefinitionsGloas.required(spec.atEpoch(UInt64.ONE).getSchemaDefinitions())
-                .getExecutionRequestsSchema())
-        .isSameAs(hezeRequests.getSchema());
+    final ExecutionRequests converted =
+        spec.getParentExecutionRequestsForSlot(izarSlot, hezeRequests);
+
+    assertThat(converted.getSchema()).isEqualTo(izarRequests.getSchema());
+    assertThat(converted.getWithdrawals()).isEqualTo(hezeRequests.getWithdrawals());
+    assertThat(spec.getParentExecutionRequestsForSlot(izarSlot, izarRequests))
+        .isSameAs(izarRequests);
+    assertThat(spec.getParentExecutionRequestsForSlot(hezeSlot, hezeRequests))
+        .isSameAs(hezeRequests);
   }
 
   @Test

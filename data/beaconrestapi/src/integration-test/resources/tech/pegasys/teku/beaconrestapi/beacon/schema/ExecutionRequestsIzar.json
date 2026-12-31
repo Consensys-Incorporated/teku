@@ -1,0 +1,61 @@
+{
+  "title" : "ExecutionRequestsIzar",
+  "type" : "object",
+  "required" : [ "deposits", "withdrawals", "consolidations", "legacy_builder_deposits", "builder_exits", "validator_pq_registrations", "builder_pq_registrations", "validator_deposits", "builder_deposits" ],
+  "properties" : {
+    "deposits" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/components/schemas/DepositRequest"
+      }
+    },
+    "withdrawals" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/components/schemas/WithdrawalRequest"
+      }
+    },
+    "consolidations" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/components/schemas/ConsolidationRequest"
+      }
+    },
+    "legacy_builder_deposits" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/components/schemas/BuilderDepositRequest"
+      }
+    },
+    "builder_exits" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/components/schemas/BuilderExitRequest"
+      }
+    },
+    "validator_pq_registrations" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/components/schemas/ValidatorPQRegistrationRequest"
+      }
+    },
+    "builder_pq_registrations" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/components/schemas/BuilderPQRegistrationRequest"
+      }
+    },
+    "validator_deposits" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/components/schemas/ValidatorDepositRequest"
+      }
+    },
+    "builder_deposits" : {
+      "type" : "array",
+      "items" : {
+        "$ref" : "#/components/schemas/BuilderDepositRequestPq"
+      }
+    }
+  }
+}
