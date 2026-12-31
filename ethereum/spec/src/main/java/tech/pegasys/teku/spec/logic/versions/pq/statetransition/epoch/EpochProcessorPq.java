@@ -146,7 +146,7 @@ public class EpochProcessorPq extends EpochProcessorGloas {
 
     for (final PendingValidatorDeposit deposit : deposits) {
       if (deposit.getSlot().isGreaterThan(finalizedSlot)
-          || processedCount >= specConfigPq.getMaxPendingDepositsPerEpoch()) {
+          || processedCount >= specConfigPq.getMaxPendingDepositsPerEpochIzar()) {
         break;
       }
       final Optional<Validator> maybeValidator =

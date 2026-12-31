@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.constants.PqConstants.ZERO_VRF_ROOT;
 
+import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -120,6 +121,21 @@ class PendingDepositsPqTest {
         .isEqualTo(genesis.getBalances().getElement(3).plus(AMOUNT));
     assertThat(post.getPendingValidatorDeposits()).containsExactly(tooLarge);
     assertThat(post.getDepositBalanceToConsume()).isEqualTo(churnLimit.minus(AMOUNT));
+  }
+
+  @Test
+  void anEpochAppliesAtMost128Deposits() {
+    final List<PendingValidatorDeposit> deposits =
+        Collections.nCopies(129, depositFor(genesisKey(3)));
+    // The churn limit would let all of them in
+    assertThat(activationChurnLimit()).isGreaterThan(AMOUNT.times(129));
+
+    final BeaconStatePq post = process(deposits);
+
+    assertThat(post.getBalances().getElement(3))
+        .isEqualTo(genesis.getBalances().getElement(3).plus(AMOUNT.times(128)));
+    assertThat(post.getPendingValidatorDeposits()).hasSize(1);
+    assertThat(post.getDepositBalanceToConsume()).isEqualTo(UInt64.ZERO);
   }
 
   @Test

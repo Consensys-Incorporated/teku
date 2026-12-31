@@ -37,6 +37,7 @@ public class PqBuilder extends BaseForkBuilder
   private Integer maxAttestationSignaturesPerBlock;
   private Integer maxLegacyBuilderDepositRequestsPerPayload;
   private Integer maxValidatorDepositRequestsPerPayload;
+  private Integer maxPendingDepositsPerEpochIzar;
   private UInt64 maxEffectiveBalanceIzar;
   private Integer unregisteredValidatorWithdrawabilityDelay;
   private UInt64 activationChurnLimitQuotientIzar;
@@ -65,6 +66,7 @@ public class PqBuilder extends BaseForkBuilder
             maxAttestationSignaturesPerBlock,
             maxLegacyBuilderDepositRequestsPerPayload,
             maxValidatorDepositRequestsPerPayload,
+            maxPendingDepositsPerEpochIzar,
             maxEffectiveBalanceIzar,
             unregisteredValidatorWithdrawabilityDelay,
             activationChurnLimitQuotientIzar,
@@ -125,6 +127,12 @@ public class PqBuilder extends BaseForkBuilder
       final Integer maxValidatorDepositRequestsPerPayload) {
     checkNotNull(maxValidatorDepositRequestsPerPayload);
     this.maxValidatorDepositRequestsPerPayload = maxValidatorDepositRequestsPerPayload;
+    return this;
+  }
+
+  public PqBuilder maxPendingDepositsPerEpochIzar(final Integer maxPendingDepositsPerEpochIzar) {
+    checkNotNull(maxPendingDepositsPerEpochIzar);
+    this.maxPendingDepositsPerEpochIzar = maxPendingDepositsPerEpochIzar;
     return this;
   }
 
@@ -209,6 +217,7 @@ public class PqBuilder extends BaseForkBuilder
     constants.put(
         "maxLegacyBuilderDepositRequestsPerPayload", maxLegacyBuilderDepositRequestsPerPayload);
     constants.put("maxValidatorDepositRequestsPerPayload", maxValidatorDepositRequestsPerPayload);
+    constants.put("maxPendingDepositsPerEpochIzar", maxPendingDepositsPerEpochIzar);
     constants.put("maxEffectiveBalanceIzar", maxEffectiveBalanceIzar);
     constants.put(
         "unregisteredValidatorWithdrawabilityDelay", unregisteredValidatorWithdrawabilityDelay);

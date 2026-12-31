@@ -49,6 +49,9 @@ public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
 
   int getMaxValidatorDepositRequestsPerPayload();
 
+  // Preset: pending deposits processing
+  int getMaxPendingDepositsPerEpochIzar();
+
   // Config
   int getUnregisteredValidatorWithdrawabilityDelay();
 

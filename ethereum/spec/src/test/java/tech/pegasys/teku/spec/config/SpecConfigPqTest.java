@@ -176,6 +176,7 @@ class SpecConfigPqTest {
     assertThat(config.getMaxAttestationsIzar()).isEqualTo(16);
     assertThat(config.getMaxLegacyBuilderDepositRequestsPerPayload()).isEqualTo(64);
     assertThat(config.getMaxValidatorDepositRequestsPerPayload()).isEqualTo(64);
+    assertThat(config.getMaxPendingDepositsPerEpochIzar()).isEqualTo(128);
     assertThat(config.getMaxValidatorPqRegistrationRequestsPerPayload()).isEqualTo(1024);
     assertThat(config.getMaxBuilderPqRegistrationRequestsPerPayload()).isEqualTo(1024);
     // Configs, the same in both
@@ -194,6 +195,7 @@ class SpecConfigPqTest {
         config.getMaxOrbitAttestationSignaturesPerBlock(),
         config.getMaxLegacyBuilderDepositRequestsPerPayload(),
         config.getMaxValidatorDepositRequestsPerPayload(),
+        config.getMaxPendingDepositsPerEpochIzar(),
         config.getMaxValidatorPqRegistrationRequestsPerPayload(),
         config.getMaxBuilderPqRegistrationRequestsPerPayload());
   }

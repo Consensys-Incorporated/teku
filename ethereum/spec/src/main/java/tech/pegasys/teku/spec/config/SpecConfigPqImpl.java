@@ -28,6 +28,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   private final int maxAttestationSignaturesPerBlock;
   private final int maxLegacyBuilderDepositRequestsPerPayload;
   private final int maxValidatorDepositRequestsPerPayload;
+  private final int maxPendingDepositsPerEpochIzar;
   private final UInt64 maxEffectiveBalanceIzar;
   private final int unregisteredValidatorWithdrawabilityDelay;
   private final UInt64 activationChurnLimitQuotientIzar;
@@ -47,6 +48,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       final int maxAttestationSignaturesPerBlock,
       final int maxLegacyBuilderDepositRequestsPerPayload,
       final int maxValidatorDepositRequestsPerPayload,
+      final int maxPendingDepositsPerEpochIzar,
       final UInt64 maxEffectiveBalanceIzar,
       final int unregisteredValidatorWithdrawabilityDelay,
       final UInt64 activationChurnLimitQuotientIzar,
@@ -64,6 +66,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     this.maxAttestationSignaturesPerBlock = maxAttestationSignaturesPerBlock;
     this.maxLegacyBuilderDepositRequestsPerPayload = maxLegacyBuilderDepositRequestsPerPayload;
     this.maxValidatorDepositRequestsPerPayload = maxValidatorDepositRequestsPerPayload;
+    this.maxPendingDepositsPerEpochIzar = maxPendingDepositsPerEpochIzar;
     this.maxEffectiveBalanceIzar = maxEffectiveBalanceIzar;
     this.unregisteredValidatorWithdrawabilityDelay = unregisteredValidatorWithdrawabilityDelay;
     this.activationChurnLimitQuotientIzar = activationChurnLimitQuotientIzar;
@@ -117,6 +120,11 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   @Override
   public int getMaxValidatorDepositRequestsPerPayload() {
     return maxValidatorDepositRequestsPerPayload;
+  }
+
+  @Override
+  public int getMaxPendingDepositsPerEpochIzar() {
+    return maxPendingDepositsPerEpochIzar;
   }
 
   @Override
@@ -182,6 +190,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         && maxLegacyBuilderDepositRequestsPerPayload
             == that.maxLegacyBuilderDepositRequestsPerPayload
         && maxValidatorDepositRequestsPerPayload == that.maxValidatorDepositRequestsPerPayload
+        && maxPendingDepositsPerEpochIzar == that.maxPendingDepositsPerEpochIzar
         && maxEffectiveBalanceIzar.equals(that.maxEffectiveBalanceIzar)
         && unregisteredValidatorWithdrawabilityDelay
             == that.unregisteredValidatorWithdrawabilityDelay
@@ -205,6 +214,7 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         maxAttestationSignaturesPerBlock,
         maxLegacyBuilderDepositRequestsPerPayload,
         maxValidatorDepositRequestsPerPayload,
+        maxPendingDepositsPerEpochIzar,
         maxEffectiveBalanceIzar,
         unregisteredValidatorWithdrawabilityDelay,
         activationChurnLimitQuotientIzar,
