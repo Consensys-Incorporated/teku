@@ -29,6 +29,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.params.provider.Arguments;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.Waiter;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.peers.Eth2Peer;
 import tech.pegasys.teku.networking.eth2.rpc.core.encodings.RpcEncoding;
@@ -207,6 +208,9 @@ public abstract class AbstractRpcMethodIntegrationTest {
       }
       localPeerStorage = InMemoryStorageSystemBuilder.create().specProvider(localSpec).build();
       localPeerStorage.chainUpdater().initializeGenesis();
+      // Both nodes connect at genesis, before any next spec activates
+      final StubTimeProvider timeProvider =
+          StubTimeProvider.withTimeInSeconds(peerStorage.recentChainData().getGenesisTime());
       final Eth2P2PNetwork remotePeerNetwork =
           networkFactory
               .builder()
@@ -216,6 +220,7 @@ public abstract class AbstractRpcMethodIntegrationTest {
               .recentChainData(peerStorage.recentChainData())
               .historicalChainData(peerStorage.chainStorage())
               .spec(remoteSpec)
+              .timeProvider(timeProvider)
               .startNetwork();
 
       final Eth2P2PNetwork localNetwork =
@@ -228,6 +233,7 @@ public abstract class AbstractRpcMethodIntegrationTest {
               .recentChainData(localPeerStorage.recentChainData())
               .historicalChainData(localPeerStorage.chainStorage())
               .spec(localSpec)
+              .timeProvider(timeProvider)
               .startNetwork();
 
       final Eth2Peer peer = localNetwork.getPeer(remotePeerNetwork.getNodeId()).orElseThrow();

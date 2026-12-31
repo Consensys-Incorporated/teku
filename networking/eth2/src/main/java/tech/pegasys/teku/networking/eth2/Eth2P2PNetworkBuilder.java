@@ -193,7 +193,8 @@ public class Eth2P2PNetworkBuilder {
     final RpcEncoding rpcEncoding =
         RpcEncoding.createSszSnappyEncoding(spec.getNetworkingConfig().getMaxPayloadSize());
     if (statusMessageFactory == null) {
-      statusMessageFactory = new StatusMessageFactory(spec, combinedChainDataClient, metricsSystem);
+      statusMessageFactory =
+          new StatusMessageFactory(spec, combinedChainDataClient, timeProvider, metricsSystem);
       eventChannels.subscribe(SlotEventsChannel.class, statusMessageFactory);
     }
     if (metadataMessagesFactory == null) {
