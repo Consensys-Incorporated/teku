@@ -185,6 +185,7 @@ public class GossipBlobSidecarTestExecutor implements TestExecutor {
           "blob sidecar " + message.getMessage(),
           ctx.getExpectedResultForParent(
               message.getExpected(),
+              message.getReason(),
               blobSidecar.getSignedBeaconBlockHeader().getMessage().getParentRoot()),
           result);
     }
@@ -260,6 +261,10 @@ public class GossipBlobSidecarTestExecutor implements TestExecutor {
 
       @JsonProperty(value = "reason", required = false)
       private String reason;
+
+      public String getReason() {
+        return reason;
+      }
 
       public Integer getSubnetId() {
         return subnetId;

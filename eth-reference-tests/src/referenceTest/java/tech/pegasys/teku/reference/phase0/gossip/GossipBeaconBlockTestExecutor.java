@@ -287,7 +287,8 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
 
       GossipTestContext.assertValidationResult(
           "block " + message.getMessage(),
-          ctx.getExpectedResultForParent(message.getExpected(), block.getParentRoot()),
+          ctx.getExpectedResultForParent(
+              message.getExpected(), message.getReason(), block.getParentRoot()),
           result);
     }
   }
@@ -383,6 +384,10 @@ public class GossipBeaconBlockTestExecutor implements TestExecutor {
 
       @JsonProperty(value = "reason")
       private String reason;
+
+      public String getReason() {
+        return reason;
+      }
 
       public long getCurrentTimeMs() {
         return currentTimeMs;

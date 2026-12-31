@@ -191,7 +191,9 @@ public class GossipDataColumnSidecarTestExecutor implements TestExecutor {
               .map(
                   header ->
                       ctx.getExpectedResultForParent(
-                          message.getExpected(), header.getMessage().getParentRoot()))
+                          message.getExpected(),
+                          message.getReason(),
+                          header.getMessage().getParentRoot()))
               .orElse(message.getExpected()),
           result);
     }
@@ -267,6 +269,10 @@ public class GossipDataColumnSidecarTestExecutor implements TestExecutor {
 
       @JsonProperty(value = "reason", required = false)
       private String reason;
+
+      public String getReason() {
+        return reason;
+      }
 
       public Integer getSubnetId() {
         return subnetId;

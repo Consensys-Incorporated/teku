@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.tuweni.bytes.Bytes32;
 import org.opentest4j.TestAbortedException;
@@ -118,10 +119,10 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
 
     final Map<Bytes32, BlockImportResult> invalidBlockRoots = new HashMap<>();
 
-    // Gas limits of the revealed payloads, keyed by execution block hash. Most fixture payloads
-    // have a gas limit of zero, which no real payload can have and which fork choice uses to mean
-    // that the gas limit is unknown, so fork choice can't return it.
-    final Map<Bytes32, UInt64> revealedPayloadGasLimits = new ConcurrentHashMap<>();
+    // Execution block hashes of the revealed payloads that have a gas limit of zero, as most
+    // fixture payloads do. No real payload can have it, and fork choice uses it to mean that the
+    // gas limit is unknown, so can't return it. Any other gas limit has to come from fork choice.
+    final Set<Bytes32> zeroGasLimitPayloadHashes = ConcurrentHashMap.newKeySet();
 
     for (final BlockEntryAndBlock blockEntryAndBlock : blocks) {
       final GossipExecutionPayloadBidMetaData.BlockEntry blockEntry =
@@ -169,7 +170,7 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
                   blockEntry.getPayload() + ".ssz_snappy",
                   envelopeSchema::sszDeserialize);
           final ExecutionPayload payload = signedEnvelope.getMessage().getPayload();
-          revealedPayloadGasLimits.put(payload.getBlockHash(), payload.getGasLimit());
+          recordIfZeroGasLimit(payload, zeroGasLimitPayloadHashes);
           ctx.applyExecutionPayloadToStore(signedEnvelope);
         }
       }
@@ -217,7 +218,11 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
           public Optional<UInt64> getGasLimitForExecutionPayload(
               final Bytes32 blockRoot, final Bytes32 blockHash) {
             return super.getGasLimitForExecutionPayload(blockRoot, blockHash)
-                .or(() -> Optional.ofNullable(revealedPayloadGasLimits.get(blockHash)));
+                .or(
+                    () ->
+                        zeroGasLimitPayloadHashes.contains(blockHash)
+                            ? Optional.of(UInt64.ZERO)
+                            : Optional.empty());
           }
 
           @Override
@@ -327,7 +332,7 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
         result = safeJoin(envelopeValidator.validate(signedEnvelope));
         if (result.isAccept()) {
           final ExecutionPayload payload = signedEnvelope.getMessage().getPayload();
-          revealedPayloadGasLimits.put(payload.getBlockHash(), payload.getGasLimit());
+          recordIfZeroGasLimit(payload, zeroGasLimitPayloadHashes);
           ctx.applyExecutionPayloadToStore(signedEnvelope);
         }
       } else if (messageName.startsWith("execution_payload_bid_")) {
@@ -340,6 +345,13 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
 
       GossipTestContext.assertValidationResult(
           "message " + messageName, message.getExpected(), result);
+    }
+  }
+
+  private static void recordIfZeroGasLimit(
+      final ExecutionPayload payload, final Set<Bytes32> zeroGasLimitPayloadHashes) {
+    if (payload.getGasLimit().isZero()) {
+      zeroGasLimitPayloadHashes.add(payload.getBlockHash());
     }
   }
 
