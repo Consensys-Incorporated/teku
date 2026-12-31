@@ -72,7 +72,7 @@ public class SingleAttestationTopicHandlerTest
   }
 
   @Test
-  public void handleMessage_invalid_wrongFork() {
+  public void handleMessage_ignored_wrongFork() {
     final AttestationGenerator attestationGenerator = new AttestationGenerator(spec, validatorKeys);
     final StateAndBlockSummary blockAndState =
         storageSystem.chainBuilder().getBlockAndStateAtSlot(wrongForkSlot);
@@ -84,7 +84,7 @@ public class SingleAttestationTopicHandlerTest
     final SafeFuture<ValidationResult> result =
         topicHandler.handleMessage(topicHandler.prepareMessage(serialized, Optional.empty()));
     asyncRunner.executeQueuedActions();
-    assertThat(result).isCompletedWithValue(ValidationResult.Invalid);
+    assertThat(result).isCompletedWithValue(ValidationResult.Ignore);
     verifyNoInteractions(processor);
   }
 
