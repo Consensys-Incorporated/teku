@@ -33,6 +33,9 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   private final int unregisteredValidatorWithdrawabilityDelay;
   private final UInt64 activationChurnLimitQuotientIzar;
   private final int coreSize;
+  private final int coreSizeMax;
+  private final int coreSizeCycleEpochs;
+  private final int coreSizeHoldEpochs;
   private final int orbitSize;
   private final UInt64 coreEntryChurnLimitQuotient;
   private final int attestationSubnetCountIzar;
@@ -53,6 +56,9 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       final int unregisteredValidatorWithdrawabilityDelay,
       final UInt64 activationChurnLimitQuotientIzar,
       final int coreSize,
+      final int coreSizeMax,
+      final int coreSizeCycleEpochs,
+      final int coreSizeHoldEpochs,
       final int orbitSize,
       final UInt64 coreEntryChurnLimitQuotient,
       final int attestationSubnetCountIzar,
@@ -71,6 +77,9 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     this.unregisteredValidatorWithdrawabilityDelay = unregisteredValidatorWithdrawabilityDelay;
     this.activationChurnLimitQuotientIzar = activationChurnLimitQuotientIzar;
     this.coreSize = coreSize;
+    this.coreSizeMax = coreSizeMax;
+    this.coreSizeCycleEpochs = coreSizeCycleEpochs;
+    this.coreSizeHoldEpochs = coreSizeHoldEpochs;
     this.orbitSize = orbitSize;
     this.coreEntryChurnLimitQuotient = coreEntryChurnLimitQuotient;
     this.attestationSubnetCountIzar = attestationSubnetCountIzar;
@@ -148,6 +157,21 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   }
 
   @Override
+  public int getCoreSizeMax() {
+    return coreSizeMax;
+  }
+
+  @Override
+  public int getCoreSizeCycleEpochs() {
+    return coreSizeCycleEpochs;
+  }
+
+  @Override
+  public int getCoreSizeHoldEpochs() {
+    return coreSizeHoldEpochs;
+  }
+
+  @Override
   public int getOrbitSize() {
     return orbitSize;
   }
@@ -196,6 +220,9 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
             == that.unregisteredValidatorWithdrawabilityDelay
         && activationChurnLimitQuotientIzar.equals(that.activationChurnLimitQuotientIzar)
         && coreSize == that.coreSize
+        && coreSizeMax == that.coreSizeMax
+        && coreSizeCycleEpochs == that.coreSizeCycleEpochs
+        && coreSizeHoldEpochs == that.coreSizeHoldEpochs
         && orbitSize == that.orbitSize
         && coreEntryChurnLimitQuotient.equals(that.coreEntryChurnLimitQuotient)
         && attestationSubnetCountIzar == that.attestationSubnetCountIzar
@@ -219,6 +246,9 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         unregisteredValidatorWithdrawabilityDelay,
         activationChurnLimitQuotientIzar,
         coreSize,
+        coreSizeMax,
+        coreSizeCycleEpochs,
+        coreSizeHoldEpochs,
         orbitSize,
         coreEntryChurnLimitQuotient,
         attestationSubnetCountIzar,

@@ -142,6 +142,164 @@ class AttestingSetsTest {
         .isEqualTo(root("0x966760daca73c891fa84317a4195b4a19ff5273ddaf30d1f7a4ef43016f6f42c"));
   }
 
+  @Test
+  void aSizeCycleRanksTheFirstCoreOfASizeAnewAndLeavesTheEntryBalance() {
+    // 16, 24, 32, 40 and again from 16: epoch 5 is at its second size
+    final AttestingSets cyclingSets = cyclingAttestingSets(1);
+
+    final BeaconStatePq post =
+        createState(3, UInt64.valueOf(100 * ETH), Optional.empty())
+            .updatedPq(cyclingSets::processAttestingSetUpdate);
+
+    assertAttestingSet(
+        post,
+        5,
+        List.of(
+            1, 2, 3, 4, 6, 16, 17, 18, 19, 21, 31, 32, 33, 34, 35, 36, 46, 47, 48, 49, 51, 61, 62,
+            63),
+        List.of(14, 20, 22, 23, 43, 57),
+        37);
+    assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(100 * ETH));
+    assertThat(post.hashTreeRoot())
+        .isEqualTo(root("0x319ce63768200fffb5848b3de49fb9864359f7a792a873399b83e2e818bc1ef5"));
+  }
+
+  @Test
+  void aSizeCycleGoesOnDuringAnInactivityLeak() {
+    final BeaconStatePq state = createState(9, UInt64.valueOf(100 * ETH), Optional.empty());
+    assertThat(accessors.isInactivityLeak(state)).isTrue();
+
+    final BeaconStatePq post = state.updatedPq(cyclingAttestingSets(1)::processAttestingSetUpdate);
+
+    assertAttestingSet(
+        post,
+        11,
+        List.of(
+            1, 2, 3, 4, 6, 8, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 31, 32, 33, 34, 35, 36, 37,
+            38, 39, 41, 46, 47, 48, 49, 51, 52, 53, 54, 55, 56, 57, 61, 62, 63),
+        List.of(14, 28, 29, 30, 42, 60),
+        20);
+    assertThat(post.hashTreeRoot())
+        .isEqualTo(root("0x6dfad2375dae73a6ba58ef18ae55d7618b609464eec2d8580a9cd516599e1689"));
+  }
+
+  @Test
+  void theSecondOfTheFirstTwoEpochsHasItsOwnCoreIfItStartsAnotherSize() {
+    final BeaconStatePq post =
+        createState(3, UInt64.ZERO, Optional.empty())
+            .updatedPq(cyclingAttestingSets(1)::initializeAttestingSets);
+
+    assertAttestingSet(
+        post,
+        3,
+        List.of(
+            1, 2, 3, 4, 6, 8, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 31, 32, 33, 34, 35, 36, 37,
+            38, 39, 41, 46, 47, 48, 49, 51, 52, 53, 54, 55, 56, 57, 61, 62, 63),
+        List.of(13, 15, 20, 30, 42, 44),
+        21);
+    assertAttestingSet(
+        post,
+        4,
+        List.of(1, 2, 3, 16, 17, 18, 31, 32, 33, 46, 47, 48, 49, 61, 62, 63),
+        List.of(15, 27, 35, 39, 45, 58),
+        45);
+    assertThat(post.hashTreeRoot())
+        .isEqualTo(root("0x0d70efcd98704d5dda774b5382c8bc339caa610a88022fb66bd986900121166a"));
+  }
+
+  @Test
+  void theOtherEpochsOfASizeCopyTheCoreExactlyAndDrawTheirOwnOrbit() {
+    // Epochs 4 and 5 have the same size
+    final BeaconStatePq post =
+        createState(3, UInt64.valueOf(100 * ETH), Optional.empty())
+            .updatedPq(cyclingAttestingSets(2)::processAttestingSetUpdate);
+
+    // Validator 7 exited in epoch 3, and the core of epoch 4 has more validators than its size: it
+    // is what the test's state has, not a core this rule made
+    final List<Integer> coreOfEpoch4 = pool().stream().filter(i -> i % 4 != 0).toList();
+    assertThat(coreOfEpoch4).contains(7);
+    assertAttestingSet(post, 5, coreOfEpoch4, List.of(8, 16, 24, 32, 52, 56), 16);
+    assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(100 * ETH));
+    assertThat(post.hashTreeRoot())
+        .isEqualTo(root("0x7990b12052a771614d3c992220c576ee02371916b3fa44cc363bb65ba64b01e6"));
+  }
+
+  @Test
+  void theFirstEpochOfTheNextSizeRanksItsCoreAnew() {
+    // Epoch 10 is the first at 24 validators
+    final BeaconStatePq post =
+        createState(8, UInt64.valueOf(100 * ETH), Optional.empty())
+            .updatedPq(cyclingAttestingSets(2)::processAttestingSetUpdate);
+
+    assertAttestingSet(
+        post,
+        10,
+        List.of(
+            1, 2, 3, 4, 6, 16, 17, 18, 19, 21, 31, 32, 33, 34, 35, 36, 46, 47, 48, 49, 51, 61, 62,
+            63),
+        List.of(13, 23, 24, 27, 40, 59),
+        36);
+    assertThat(post.hashTreeRoot())
+        .isEqualTo(root("0xa3da980d9f1a9886bbe1306e9d136b2c1af61b971aae71d6c7919076e6c1a620"));
+  }
+
+  @Test
+  void theFirstTwoEpochsShareTheirCoreIfTheyHaveTheSameSize() {
+    final BeaconStatePq post =
+        createState(2, UInt64.ZERO, Optional.empty())
+            .updatedPq(cyclingAttestingSets(2)::initializeAttestingSets);
+
+    final List<Integer> core =
+        List.of(
+            1, 2, 3, 4, 6, 16, 17, 18, 19, 21, 31, 32, 33, 34, 35, 36, 46, 47, 48, 49, 51, 61, 62,
+            63);
+    assertAttestingSet(post, 2, core, List.of(7, 8, 22, 25, 30, 43), 38);
+    assertAttestingSet(post, 3, core, List.of(22, 25, 41, 54, 55, 58), 37);
+    assertThat(post.hashTreeRoot())
+        .isEqualTo(root("0xf78bd663cfeea677412c76fce4329085cdd1f5675ed9640b898ca35fb82fc583"));
+  }
+
+  @Test
+  void anUpgradeWithinASizeRanksItsFirstCoreAnyway() {
+    // Epoch 3 is the second at 24 validators, epoch 4 the first at 32
+    final BeaconStatePq post =
+        createState(3, UInt64.ZERO, Optional.empty())
+            .updatedPq(cyclingAttestingSets(2)::initializeAttestingSets);
+
+    assertThat(accessors.getAttestingSet(post, UInt64.valueOf(3)).getCore()).hasSize(24);
+    assertThat(accessors.getAttestingSet(post, UInt64.valueOf(4)).getCore()).hasSize(32);
+    assertThat(post.hashTreeRoot())
+        .isEqualTo(root("0x036ebbd9da024e20874eca214fde94330ed63dc7e4149f9b11bebaec75002251"));
+  }
+
+  /**
+   * Cores of 16, 24, 32 and 40 validators in turn, each for {@code holdEpochs} epochs, and the same
+   * orbit of 6.
+   */
+  private AttestingSets cyclingAttestingSets(final int holdEpochs) {
+    final SpecConfigPq cyclingConfig =
+        SpecConfigPq.required(
+            TestSpecFactory.createMinimalPq(
+                    builder ->
+                        builder.pqBuilder(
+                            pq ->
+                                pq.coreSize(16)
+                                    .coreSizeMax(40)
+                                    .coreSizeCycleEpochs(4)
+                                    .coreSizeHoldEpochs(holdEpochs)
+                                    .orbitSize(6)))
+                .forMilestone(SpecMilestone.IZAR)
+                .getConfig());
+    final MiscHelpersPq cyclingMiscHelpers =
+        new MiscHelpersPq(cyclingConfig, predicates, schemaDefinitions);
+    return new AttestingSets(
+        cyclingConfig,
+        cyclingMiscHelpers,
+        new BeaconStateAccessorsPq(
+            cyclingConfig, schemaDefinitions, predicates, cyclingMiscHelpers),
+        schemaDefinitions);
+  }
+
   private BeaconStatePq update(final BeaconStatePq state) {
     return state.updatedPq(attestingSets::processAttestingSetUpdate);
   }

@@ -30,7 +30,8 @@ import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 
 class SpecConfigPqTest {
 
-  // Values of consensus-specs pq-orbit's presets pq.yaml and heze.yaml and of its config files
+  // Values of consensus-specs' izar.yaml presets and of its config files. Mainnet has the ones of
+  // the Orbit measurements: the attesting set and signature limits, and the core size cycle.
   @Test
   void mainnetHasTheSpecValues() {
     final SpecConfigPq config = load("mainnet", __ -> {});
@@ -39,10 +40,14 @@ class SpecConfigPqTest {
     assertThat(config.getIzarForkVersion()).isEqualTo(Bytes4.fromHexString("0x09000000"));
     assertThat(config.getIzarForkEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
     assertThat(config.getPtcSizeIzar()).isEqualTo(64);
-    assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(576);
+    assertThat(config.getAttestingSetLimit()).isEqualTo(32768);
+    assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(1600);
     assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(96);
     assertThat(config.getActivationChurnLimitQuotientIzar()).isEqualTo(UInt64.valueOf(2048));
-    assertThat(config.getCoreSize()).isEqualTo(5120);
+    assertThat(config.getCoreSize()).isEqualTo(4096);
+    assertThat(config.getCoreSizeMax()).isEqualTo(19456);
+    assertThat(config.getCoreSizeCycleEpochs()).isEqualTo(16);
+    assertThat(config.getCoreSizeHoldEpochs()).isEqualTo(2);
     assertThat(config.getOrbitSize()).isEqualTo(1024);
     assertThat(config.getCoreEntryChurnLimitQuotient()).isEqualTo(UInt64.valueOf(32768));
     assertValuesSharedByThePresets(config);
@@ -55,18 +60,28 @@ class SpecConfigPqTest {
     assertThat(config.getIzarForkVersion()).isEqualTo(Bytes4.fromHexString("0x09000001"));
     assertThat(config.getIzarForkEpoch()).isEqualTo(FAR_FUTURE_EPOCH);
     assertThat(config.getPtcSizeIzar()).isEqualTo(8);
+    assertThat(config.getAttestingSetLimit()).isEqualTo(16384);
     assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(128);
     assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(16);
     assertThat(config.getActivationChurnLimitQuotientIzar()).isEqualTo(UInt64.valueOf(8));
     assertThat(config.getCoreSize()).isEqualTo(224);
+    assertThat(config.getCoreSizeMax()).isEqualTo(224);
+    assertThat(config.getCoreSizeCycleEpochs()).isEqualTo(1);
+    assertThat(config.getCoreSizeHoldEpochs()).isEqualTo(2);
     assertThat(config.getOrbitSize()).isEqualTo(32);
     assertThat(config.getCoreEntryChurnLimitQuotient()).isEqualTo(UInt64.valueOf(16));
     assertValuesSharedByThePresets(config);
   }
 
   @Test
-  void gnosisAndSwiftPresetsFollowMainnet() {
-    final List<Object> mainnet = presetValues(load("mainnet", __ -> {}));
+  void gnosisAndSwiftPresetsHaveTheSpecsMainnetValues() {
+    final SpecConfigPq mainnetWithoutMeasurements =
+        load(
+            "mainnet",
+            builder ->
+                builder.pqBuilder(
+                    pq -> pq.attestingSetLimit(16384).maxAttestationSignaturesPerBlock(576)));
+    final List<Object> mainnet = presetValues(mainnetWithoutMeasurements);
     for (final String network : List.of("gnosis", "swift")) {
       assertThat(presetValues(load(network, __ -> {}))).describedAs(network).isEqualTo(mainnet);
     }
@@ -143,6 +158,35 @@ class SpecConfigPqTest {
   }
 
   @Test
+  void theLargestCoreOfTheSizeCycleMustFitTheAttestingSetLimit() {
+    // Minimal: SLOTS_PER_EPOCH 8, ATTESTING_SET_LIMIT 16384, ORBIT_SIZE 32
+    assertScheduledRefused(
+        pq -> pq.coreSize(8).coreSizeMax(16360).coreSizeCycleEpochs(4), "ATTESTING_SET_LIMIT");
+    assertThat(
+            loadScheduled(pq -> pq.coreSize(8).coreSizeMax(16352).coreSizeCycleEpochs(4))
+                .getCoreSizeMax())
+        .isEqualTo(16352);
+  }
+
+  @Test
+  void theCoreSizesOfACycleMustBeOrderedMultiplesOfTheSlotsPerEpoch() {
+    assertScheduledRefused(
+        pq -> pq.coreSize(16).coreSizeMax(8).coreSizeCycleEpochs(2), "CORE_SIZE_MAX (8)");
+    assertScheduledRefused(
+        pq -> pq.coreSize(9).coreSizeMax(16).coreSizeCycleEpochs(2),
+        "multiples of SLOTS_PER_EPOCH");
+    assertScheduledRefused(
+        pq -> pq.coreSize(8).coreSizeMax(17).coreSizeCycleEpochs(2),
+        "multiples of SLOTS_PER_EPOCH");
+    assertScheduledRefused(pq -> pq.coreSizeCycleEpochs(0), "CORE_SIZE_CYCLE_EPOCHS (0)");
+    assertScheduledRefused(pq -> pq.coreSizeHoldEpochs(0), "CORE_SIZE_HOLD_EPOCHS (0)");
+    // Without a cycle CORE_SIZE_MAX has no use, and CORE_SIZE can be anything
+    assertThat(
+            loadScheduled(pq -> pq.coreSize(9).coreSizeMax(0).coreSizeCycleEpochs(1)).getCoreSize())
+        .isEqualTo(9);
+  }
+
+  @Test
   void thePqPtcMustNotExceedThePtc() {
     assertScheduledRefused(pq -> pq.ptcSizeIzar(64), "PTC_SIZE_IZAR");
   }
@@ -172,7 +216,6 @@ class SpecConfigPqTest {
 
   private static void assertValuesSharedByThePresets(final SpecConfigPq config) {
     assertThat(config.getAttestingSetEpochs()).isEqualTo(3);
-    assertThat(config.getAttestingSetLimit()).isEqualTo(16384);
     assertThat(config.getMaxAttestationsIzar()).isEqualTo(16);
     assertThat(config.getMaxLegacyBuilderDepositRequestsPerPayload()).isEqualTo(64);
     assertThat(config.getMaxValidatorDepositRequestsPerPayload()).isEqualTo(64);

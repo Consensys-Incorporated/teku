@@ -118,8 +118,15 @@ MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS: 256000000000
 UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: 2048
 # 2**11 (= 2,048)
 ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR: 2048
-# 5 * 2**10 (= 5,120) validators in the core
-CORE_SIZE: 5120
+# 2**12 (= 4,096) validators in the smallest core
+# [Orbit measurements] v1.7.5 has 5 * 2**10 (= 5,120) and no size cycle
+CORE_SIZE: 4096
+# Largest core of the size cycle, not used when CORE_SIZE_CYCLE_EPOCHS is 1
+CORE_SIZE_MAX: 19456
+# 2**4 (= 16) sizes: the core grows from CORE_SIZE to CORE_SIZE_MAX, then starts again
+CORE_SIZE_CYCLE_EPOCHS: 16
+# 2 epochs with the same core at each size
+CORE_SIZE_HOLD_EPOCHS: 2
 # 2**10 (= 1,024) validators in the orbit
 ORBIT_SIZE: 1024
 # 2**15 (= 32,768)

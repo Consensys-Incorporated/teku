@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import it.unimi.dsi.fastutil.ints.IntList;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.bytes.Bytes48;
@@ -85,6 +86,54 @@ class MiscHelpersPqTest {
   @Test
   void aLegacyKeyIsTheStartOfTheBlsKey() {
     assertThat(MiscHelpersPq.computeLegacyXmssPubkey(BLS_PUBKEY)).isEqualTo(LEGACY_XMSS_PUBKEY);
+  }
+
+  @Test
+  void theCoreHasOneSizeWithoutACycle() {
+    for (final long epoch : List.of(0L, 1L, 15L, 100L)) {
+      assertThat(miscHelpers.computeCoreSize(UInt64.valueOf(epoch))).isEqualTo(224);
+    }
+  }
+
+  // compute_core_size of the executable spec with the mainnet values of the Orbit measurements:
+  // 128 to 608 core votes in a slot, each size for two epochs
+  @Test
+  void theCoreGrowsThroughItsSizeCycle() {
+    final SpecConfigPq mainnet =
+        SpecConfigPq.required(TestSpecFactory.createMainnetPq().getGenesisSpecConfig());
+    final MiscHelpersPq mainnetHelpers =
+        new MiscHelpersPq(mainnet, new PredicatesPq(mainnet), schemaDefinitions);
+    final List<Integer> sizes =
+        IntStream.range(0, 32)
+            .mapToObj(epoch -> mainnetHelpers.computeCoreSize(UInt64.valueOf(epoch)))
+            .toList();
+    assertThat(sizes)
+        .containsExactly(
+            4096, 4096, 5120, 5120, 6144, 6144, 7168, 7168, 8192, 8192, 9216, 9216, 10240, 10240,
+            11264, 11264, 12288, 12288, 13312, 13312, 14336, 14336, 15360, 15360, 16384, 16384,
+            17408, 17408, 18432, 18432, 19456, 19456);
+    assertThat(mainnetHelpers.computeCoreSize(UInt64.valueOf(32))).isEqualTo(4096);
+    assertThat(mainnetHelpers.computeCoreSize(UInt64.valueOf(1_000_003))).isEqualTo(5120);
+  }
+
+  // A share of the growth that does not divide evenly is rounded down to whole slots
+  @Test
+  void theCoreGrowsByWholeSlots() {
+    final SpecConfigPq uneven =
+        SpecConfigPq.required(
+            TestSpecFactory.createMinimalPq(
+                    builder ->
+                        builder.pqBuilder(
+                            pq ->
+                                pq.coreSize(8)
+                                    .coreSizeMax(48)
+                                    .coreSizeCycleEpochs(4)
+                                    .coreSizeHoldEpochs(3)))
+                .getGenesisSpecConfig());
+    final MiscHelpersPq helpers =
+        new MiscHelpersPq(uneven, new PredicatesPq(uneven), schemaDefinitions);
+    assertThat(IntStream.range(0, 13).map(epoch -> helpers.computeCoreSize(UInt64.valueOf(epoch))))
+        .containsExactly(8, 8, 8, 16, 16, 16, 32, 32, 32, 48, 48, 48, 8);
   }
 
   @Test

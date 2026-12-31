@@ -106,6 +106,25 @@ public class MiscHelpersPq extends MiscHelpersGloas {
         FAR_FUTURE_EPOCH);
   }
 
+  /**
+   * compute_core_size: the size of the core of {@code epoch}. It is CORE_SIZE, or with a size cycle
+   * grows from CORE_SIZE to CORE_SIZE_MAX in CORE_SIZE_CYCLE_EPOCHS sizes, each kept for
+   * CORE_SIZE_HOLD_EPOCHS epochs, and starts again.
+   */
+  public int computeCoreSize(final UInt64 epoch) {
+    final int coreSize = specConfigPq.getCoreSize();
+    final int sizesPerCycle = specConfigPq.getCoreSizeCycleEpochs();
+    if (sizesPerCycle == 1) {
+      return coreSize;
+    }
+    final int slotsPerEpoch = specConfigPq.getSlotsPerEpoch();
+    final int phase =
+        epoch.dividedBy(specConfigPq.getCoreSizeHoldEpochs()).mod(sizesPerCycle).intValue();
+    final int spanPerSlot = (specConfigPq.getCoreSizeMax() - coreSize) / slotsPerEpoch;
+    final int extraPerSlot = spanPerSlot * phase / (sizesPerCycle - 1);
+    return coreSize + extraPerSlot * slotsPerEpoch;
+  }
+
   /** An Izar validator has no BLS key: see the XMSS-keyed overload. */
   @Override
   public Validator getValidatorFromDeposit(

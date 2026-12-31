@@ -62,7 +62,7 @@ public class AttestingSets {
   public void processAttestingSetUpdate(final MutableBeaconStatePq state) {
     final UInt64 epoch =
         beaconStateAccessors.getCurrentEpoch(state).plus(specConfig.getMinSeedLookahead() + 1);
-    final IntList core = computeCoreIndicesAndUpdateChurn(state, epoch);
+    final IntList core = computeCore(state, epoch);
     final IntSet coreIndices = new IntOpenHashSet(core);
     final IntList orbitCandidates = new IntArrayList();
     beaconStateAccessors
@@ -82,6 +82,15 @@ public class AttestingSets {
                 toUInt64List(core),
                 toUInt64List(computeOrbitIndices(state, epoch, orbitCandidates)),
                 UInt64.valueOf(orbitCandidates.size())));
+  }
+
+  private IntList computeCore(final MutableBeaconStatePq state, final UInt64 epoch) {
+    if (!hasCoreSizeCycle()) {
+      return computeCoreIndicesAndUpdateChurn(state, epoch);
+    }
+    return isFirstEpochOfCoreSize(epoch)
+        ? computeRankedCore(state, epoch)
+        : getCore(state, epoch.minus(1));
   }
 
   /**
@@ -163,7 +172,11 @@ public class AttestingSets {
     return sortByIndex(newCore);
   }
 
-  /** The top CORE_SIZE non-exiting candidates by rank, in the order of their indices. */
+  /**
+   * compute_ranked_core: the top compute_core_size(epoch) non-exiting candidates by rank, in the
+   * order of their indices. A size cycle selects a core this way in the first epoch of each size,
+   * without entry churn, and keeps it for the other epochs of that size.
+   */
   private IntList computeRankedCore(final MutableBeaconStatePq state, final UInt64 epoch) {
     final SszList<Validator> validators = state.getValidators();
     final IntSet eligible = new IntOpenHashSet();
@@ -173,9 +186,18 @@ public class AttestingSets {
       }
     }
     final int[] ranked = sortByRank(eligible, beaconStateAccessors.getCoreRanks(state, epoch));
-    final int[] core = Arrays.copyOf(ranked, Math.min(ranked.length, specConfig.getCoreSize()));
+    final int[] core =
+        Arrays.copyOf(ranked, Math.min(ranked.length, miscHelpers.computeCoreSize(epoch)));
     Arrays.sort(core);
     return IntList.of(core);
+  }
+
+  private boolean hasCoreSizeCycle() {
+    return specConfig.getCoreSizeCycleEpochs() > 1;
+  }
+
+  private boolean isFirstEpochOfCoreSize(final UInt64 epoch) {
+    return epoch.mod(specConfig.getCoreSizeHoldEpochs()).isZero();
   }
 
   private IntList getCore(final MutableBeaconStatePq state, final UInt64 epoch) {
@@ -189,8 +211,9 @@ public class AttestingSets {
 
   /**
    * initialize_attesting_sets: an empty attesting set for the epoch before the current one, if any,
-   * and the attesting sets of the current epoch and the next, sharing a core of the top CORE_SIZE
-   * non-exiting candidates by rank. Used at genesis and at the upgrade.
+   * and the attesting sets of the current epoch and the next. They share a core of the top
+   * candidates by rank, unless the next epoch is the first one of another size in a size cycle.
+   * Used at genesis and at the upgrade.
    */
   public void initializeAttestingSets(final MutableBeaconStatePq state) {
     final UInt64 epoch = beaconStateAccessors.getCurrentEpoch(state);
@@ -203,9 +226,12 @@ public class AttestingSets {
               previousEpoch.mod(attestingSetEpochs).intValue(),
               attestingSetSchema.create(previousEpoch, List.of(), List.of(), UInt64.ZERO));
     }
-    final IntList core = computeRankedCore(state, epoch);
-    final IntSet coreIndices = new IntOpenHashSet(core);
+    IntList core = computeRankedCore(state, epoch);
     for (final UInt64 nextEpoch : List.of(epoch, epoch.plus(1))) {
+      if (!nextEpoch.equals(epoch) && hasCoreSizeCycle() && isFirstEpochOfCoreSize(nextEpoch)) {
+        core = computeRankedCore(state, nextEpoch);
+      }
+      final IntSet coreIndices = new IntOpenHashSet(core);
       final IntList orbitCandidates = new IntArrayList();
       beaconStateAccessors
           .getAttestingCandidates(state, nextEpoch)

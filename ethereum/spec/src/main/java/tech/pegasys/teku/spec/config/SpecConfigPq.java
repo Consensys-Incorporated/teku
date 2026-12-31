@@ -59,6 +59,12 @@ public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
 
   int getCoreSize();
 
+  int getCoreSizeMax();
+
+  int getCoreSizeCycleEpochs();
+
+  int getCoreSizeHoldEpochs();
+
   int getOrbitSize();
 
   UInt64 getCoreEntryChurnLimitQuotient();

@@ -42,6 +42,9 @@ public class PqBuilder extends BaseForkBuilder
   private Integer unregisteredValidatorWithdrawabilityDelay;
   private UInt64 activationChurnLimitQuotientIzar;
   private Integer coreSize;
+  private Integer coreSizeMax;
+  private Integer coreSizeCycleEpochs;
+  private Integer coreSizeHoldEpochs;
   private Integer orbitSize;
   private UInt64 coreEntryChurnLimitQuotient;
   private Integer attestationSubnetCountIzar;
@@ -71,6 +74,9 @@ public class PqBuilder extends BaseForkBuilder
             unregisteredValidatorWithdrawabilityDelay,
             activationChurnLimitQuotientIzar,
             coreSize,
+            coreSizeMax,
+            coreSizeCycleEpochs,
+            coreSizeHoldEpochs,
             orbitSize,
             coreEntryChurnLimitQuotient,
             attestationSubnetCountIzar,
@@ -161,6 +167,24 @@ public class PqBuilder extends BaseForkBuilder
     return this;
   }
 
+  public PqBuilder coreSizeMax(final Integer coreSizeMax) {
+    checkNotNull(coreSizeMax);
+    this.coreSizeMax = coreSizeMax;
+    return this;
+  }
+
+  public PqBuilder coreSizeCycleEpochs(final Integer coreSizeCycleEpochs) {
+    checkNotNull(coreSizeCycleEpochs);
+    this.coreSizeCycleEpochs = coreSizeCycleEpochs;
+    return this;
+  }
+
+  public PqBuilder coreSizeHoldEpochs(final Integer coreSizeHoldEpochs) {
+    checkNotNull(coreSizeHoldEpochs);
+    this.coreSizeHoldEpochs = coreSizeHoldEpochs;
+    return this;
+  }
+
   public PqBuilder orbitSize(final Integer orbitSize) {
     checkNotNull(orbitSize);
     this.orbitSize = orbitSize;
@@ -188,9 +212,32 @@ public class PqBuilder extends BaseForkBuilder
   // The spec's invariants for a network that schedules PQ
   private void checkInvariants(final SpecConfigHeze parent) {
     checkArgument(
-        coreSize + orbitSize <= attestingSetLimit,
-        "CORE_SIZE + ORBIT_SIZE (%s) must not exceed ATTESTING_SET_LIMIT (%s)",
-        coreSize + orbitSize,
+        coreSizeCycleEpochs >= 1,
+        "CORE_SIZE_CYCLE_EPOCHS (%s) must be at least 1",
+        coreSizeCycleEpochs);
+    checkArgument(
+        coreSizeHoldEpochs >= 1,
+        "CORE_SIZE_HOLD_EPOCHS (%s) must be at least 1",
+        coreSizeHoldEpochs);
+    final boolean coreSizeCycles = coreSizeCycleEpochs > 1;
+    if (coreSizeCycles) {
+      checkArgument(
+          coreSize <= coreSizeMax,
+          "CORE_SIZE (%s) must not exceed CORE_SIZE_MAX (%s)",
+          coreSize,
+          coreSizeMax);
+      checkArgument(
+          coreSize % parent.getSlotsPerEpoch() == 0 && coreSizeMax % parent.getSlotsPerEpoch() == 0,
+          "CORE_SIZE (%s) and CORE_SIZE_MAX (%s) must be multiples of SLOTS_PER_EPOCH (%s)",
+          coreSize,
+          coreSizeMax,
+          parent.getSlotsPerEpoch());
+    }
+    final int largestCoreSize = coreSizeCycles ? coreSizeMax : coreSize;
+    checkArgument(
+        largestCoreSize + orbitSize <= attestingSetLimit,
+        "The largest core and ORBIT_SIZE (%s) must not exceed ATTESTING_SET_LIMIT (%s)",
+        largestCoreSize + orbitSize,
         attestingSetLimit);
     checkArgument(
         ptcSizeIzar <= parent.getPayloadTimelinessCommitteeSize(),
@@ -223,6 +270,9 @@ public class PqBuilder extends BaseForkBuilder
         "unregisteredValidatorWithdrawabilityDelay", unregisteredValidatorWithdrawabilityDelay);
     constants.put("activationChurnLimitQuotientIzar", activationChurnLimitQuotientIzar);
     constants.put("coreSize", coreSize);
+    constants.put("coreSizeMax", coreSizeMax);
+    constants.put("coreSizeCycleEpochs", coreSizeCycleEpochs);
+    constants.put("coreSizeHoldEpochs", coreSizeHoldEpochs);
     constants.put("orbitSize", orbitSize);
     constants.put("coreEntryChurnLimitQuotient", coreEntryChurnLimitQuotient);
     constants.put("attestationSubnetCountIzar", attestationSubnetCountIzar);
