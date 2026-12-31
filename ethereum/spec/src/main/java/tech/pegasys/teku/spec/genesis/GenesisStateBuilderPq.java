@@ -16,6 +16,7 @@ package tech.pegasys.teku.spec.genesis;
 import static com.google.common.base.Preconditions.checkArgument;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.config.SpecConfig.GENESIS_EPOCH;
+import static tech.pegasys.teku.spec.constants.PqConstants.PQ_VALIDATOR_VERSION;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -152,7 +153,7 @@ public class GenesisStateBuilderPq {
             : FAR_FUTURE_EPOCH;
     validators.add(
         new ValidatorPq(
-            0,
+            PQ_VALIDATOR_VERSION,
             pubkey,
             vrfRoot,
             executionAddress,

@@ -68,7 +68,7 @@ class GenesisStateBuilderPqTest {
     assertThat(genesis.getGenesisValidatorsRoot())
         .isEqualTo(
             Bytes32.fromHexString(
-                "0xc4245cc49aa6121f7131bbdc1623d24f85017ed506ceac65e8bfea224648daa1"));
+                "0x3da91cd748af02f57af52a26c564217f0a83c567380bd6ecf60c55d01d9b8c3c"));
     final ValidatorPq first = (ValidatorPq) genesis.getValidators().get(0);
     assertThat(first.getXmssPublicKey())
         .isEqualTo(

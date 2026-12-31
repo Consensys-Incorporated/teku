@@ -15,6 +15,7 @@ package tech.pegasys.teku.spec.util;
 
 import static com.google.common.base.Preconditions.checkState;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
+import static tech.pegasys.teku.spec.constants.PqConstants.PQ_VALIDATOR_VERSION;
 
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
@@ -148,7 +149,7 @@ public class ValidatorBuilder {
   public Validator build() {
     if (pq) {
       return new ValidatorPq(
-          0,
+          PQ_VALIDATOR_VERSION,
           xmssPublicKey,
           vrfRoot,
           executionAddress,

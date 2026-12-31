@@ -16,7 +16,7 @@ package tech.pegasys.teku.spec.logic.versions.pq.helpers;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
 import static tech.pegasys.teku.spec.constants.PqConstants.LEGACY_DEPOSIT_PUBKEY_DOMAIN;
 import static tech.pegasys.teku.spec.constants.PqConstants.LEGACY_VRF_ROOT_DOMAIN;
-import static tech.pegasys.teku.spec.constants.PqConstants.LEGACY_XMSS_PUBKEY_DOMAIN;
+import static tech.pegasys.teku.spec.constants.PqConstants.PQ_VALIDATOR_VERSION;
 import static tech.pegasys.teku.spec.constants.PqConstants.VRF_NODE_SIZE;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_DEPOSIT_PREFIX;
 import static tech.pegasys.teku.spec.logic.versions.pq.helpers.PredicatesPq.isLegacyPubkey;
@@ -41,6 +41,7 @@ import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.logic.versions.gloas.helpers.MiscHelpersGloas;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsPq;
+import tech.pegasys.teku.xmss.XmssConstants;
 import tech.pegasys.teku.xmss.XmssPublicKey;
 
 public class MiscHelpersPq extends MiscHelpersGloas {
@@ -106,7 +107,7 @@ public class MiscHelpersPq extends MiscHelpersGloas {
             ? specConfigPq.getMaxEffectiveBalanceIzar()
             : requestedThreshold;
     return new ValidatorPq(
-        0,
+        PQ_VALIDATOR_VERSION,
         pubkey,
         vrfRoot,
         Eth1Address.fromBytes(withdrawalCredentials.slice(12)),
@@ -140,9 +141,9 @@ public class MiscHelpersPq extends MiscHelpersGloas {
     return specConfigPq.getMaxEffectiveBalanceIzar();
   }
 
-  /** compute_legacy_xmss_pubkey: the XMSS key derived from a BLS key. */
+  /** compute_legacy_xmss_pubkey: the first 40 bytes of a BLS key as an XMSS key. */
   public static XmssPublicKey computeLegacyXmssPubkey(final Bytes pubkey) {
-    return XmssPublicKey.fromBytes(keccak256To40(pubkey, LEGACY_XMSS_PUBKEY_DOMAIN));
+    return XmssPublicKey.fromBytes(pubkey.slice(0, XmssConstants.PUBLIC_KEY_SIZE));
   }
 
   /** compute_legacy_vrf_root: the VRF root derived from a BLS key. */

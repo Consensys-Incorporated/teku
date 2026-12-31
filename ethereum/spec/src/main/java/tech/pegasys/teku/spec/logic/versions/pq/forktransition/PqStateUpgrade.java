@@ -14,8 +14,13 @@
 package tech.pegasys.teku.spec.logic.versions.pq.forktransition;
 
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
+import static tech.pegasys.teku.spec.constants.PqConstants.BLS_VALIDATOR_VERSION;
+import static tech.pegasys.teku.spec.constants.PqConstants.COMPOUNDING_VALIDATOR_VERSION;
+import static tech.pegasys.teku.spec.constants.PqConstants.ETH1_VALIDATOR_VERSION;
+import static tech.pegasys.teku.spec.constants.PqConstants.PQ_VALIDATOR_VERSION;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_DEPOSIT_PREFIX;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_PUBKEY_SIZE;
+import static tech.pegasys.teku.spec.constants.PqConstants.ZERO_VRF_ROOT;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -200,8 +205,9 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
   }
 
   /**
-   * upgrade_validators_to_izar: every validator gets keys derived from its BLS key, then one with a
-   * finalized registration for itself takes its keys and sweep threshold from it.
+   * upgrade_validators_to_izar: every validator gets a key derived from its BLS key, a zero VRF
+   * root and the version of its withdrawal credentials, then one with a finalized registration for
+   * itself takes its keys and sweep threshold from it and becomes a PQ validator.
    */
   private List<ValidatorPq> upgradeValidators(final BeaconStateHeze pre) {
     final SszList<Validator> preValidators = pre.getValidators();
@@ -213,9 +219,9 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
               : Eth1Address.ZERO;
       validators.add(
           new ValidatorPq(
-              0,
+              getLegacyVersion(validator),
               MiscHelpersPq.computeLegacyXmssPubkey(validator.getPubkeyBytes()),
-              MiscHelpersPq.computeLegacyVrfRoot(validator.getPubkeyBytes()),
+              ZERO_VRF_ROOT,
               executionAddress,
               hezeMiscHelpers.getMaxEffectiveBalance(validator),
               validator.getEffectiveBalance(),
@@ -236,7 +242,7 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
       validators.set(
           index,
           new ValidatorPq(
-              validator.getVersion(),
+              PQ_VALIDATOR_VERSION,
               registration.getXmssPublicKey(),
               registration.getPqData().slice(XMSS_PUBKEY_SIZE),
               validator.getExecutionAddress(),
@@ -249,6 +255,16 @@ public class PqStateUpgrade implements StateUpgrade<BeaconStatePq> {
               validator.getWithdrawableEpoch()));
     }
     return validators;
+  }
+
+  /** The version of a validator that registered no XMSS key: that of its withdrawal credentials. */
+  private int getLegacyVersion(final Validator validator) {
+    if (hezePredicates.hasCompoundingWithdrawalCredential(validator)) {
+      return COMPOUNDING_VALIDATOR_VERSION;
+    }
+    return hezePredicates.hasEth1WithdrawalCredential(validator)
+        ? ETH1_VALIDATOR_VERSION
+        : BLS_VALIDATOR_VERSION;
   }
 
   private UInt64 getFinalizedSlot(final BeaconStateHeze pre) {

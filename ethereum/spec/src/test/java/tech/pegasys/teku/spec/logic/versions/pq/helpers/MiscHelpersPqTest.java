@@ -51,7 +51,7 @@ class MiscHelpersPqTest {
           "0x97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb");
   private static final XmssPublicKey LEGACY_XMSS_PUBKEY =
       XmssPublicKey.fromHexString(
-          "0x3017b48af548ee7bae07d26f523a8ac92d0448bf89639ce2eb4feebd73889bbc0000000000000000");
+          "0x97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aef");
   private static final Bytes LEGACY_VRF_ROOT =
       Bytes.fromHexString(
           "0xf8febd5e50954035e71e9ac2a9919f73c098d5714d7f7cb4dcde4ed35dce1c5d0000000000000000");

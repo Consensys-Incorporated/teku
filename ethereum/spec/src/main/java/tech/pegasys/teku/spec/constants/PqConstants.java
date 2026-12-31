@@ -39,6 +39,10 @@ public class PqConstants {
   // VRF
   public static final int VRF_TREE_DEPTH = 32;
   public static final int VRF_NODE_SIZE = 40;
+
+  /** {@code VRFRoot()}: the root of a validator that has no VRF key and so never proposes. */
+  public static final Bytes ZERO_VRF_ROOT = Bytes.wrap(new byte[VRF_NODE_SIZE]);
+
   public static final Bytes VRF_LEAF_DOMAIN =
       Bytes.wrap("VRF_LEAF".getBytes(StandardCharsets.US_ASCII));
 
@@ -46,9 +50,14 @@ public class PqConstants {
   public static final Bytes XMSS_DEPOSIT_PREFIX = Bytes.wrap(new byte[8]);
 
   // Legacy domains
-  public static final Bytes LEGACY_XMSS_PUBKEY_DOMAIN = Bytes.of(0x00);
   public static final Bytes LEGACY_VRF_ROOT_DOMAIN = Bytes.of(0x01);
   public static final Bytes LEGACY_DEPOSIT_PUBKEY_DOMAIN = Bytes.of(0x02);
+  // Validator versions: a validator that registered no XMSS key keeps the version of its
+  // withdrawal credentials from before Izar
+  public static final int BLS_VALIDATOR_VERSION = 0;
+  public static final int ETH1_VALIDATOR_VERSION = 1;
+  public static final int COMPOUNDING_VALIDATOR_VERSION = 2;
+  public static final int PQ_VALIDATOR_VERSION = 3;
 
   // Validator guide
   public static final Bytes VRF_SECRET_DOMAIN =

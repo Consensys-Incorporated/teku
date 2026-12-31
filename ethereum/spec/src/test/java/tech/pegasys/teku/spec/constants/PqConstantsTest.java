@@ -33,10 +33,14 @@ class PqConstantsTest {
     assertThat(PqConstants.VRF_TREE_DEPTH).isEqualTo(32);
     assertThat(PqConstants.VRF_LEAF_DOMAIN).isEqualTo(Bytes.fromHexString("0x5652465f4c454146"));
     assertThat(PqConstants.XMSS_DEPOSIT_PREFIX).isEqualTo(Bytes.wrap(new byte[8]));
-    assertThat(PqConstants.LEGACY_XMSS_PUBKEY_DOMAIN).isEqualTo(Bytes.fromHexString("0x00"));
     assertThat(PqConstants.LEGACY_VRF_ROOT_DOMAIN).isEqualTo(Bytes.fromHexString("0x01"));
     assertThat(PqConstants.LEGACY_DEPOSIT_PUBKEY_DOMAIN).isEqualTo(Bytes.fromHexString("0x02"));
+    assertThat(PqConstants.BLS_VALIDATOR_VERSION).isEqualTo(0);
+    assertThat(PqConstants.ETH1_VALIDATOR_VERSION).isEqualTo(1);
+    assertThat(PqConstants.COMPOUNDING_VALIDATOR_VERSION).isEqualTo(2);
+    assertThat(PqConstants.PQ_VALIDATOR_VERSION).isEqualTo(3);
     assertThat(PqConstants.VRF_NODE_SIZE).isEqualTo(40);
+    assertThat(PqConstants.ZERO_VRF_ROOT).isEqualTo(Bytes.wrap(new byte[40]));
     assertThat(PqConstants.VRF_SECRET_DOMAIN)
         .isEqualTo(Bytes.fromHexString("0x5652465f534543524554"));
     assertThat(PqConstants.VRF_SECRET_BATCH_SIZE).isEqualTo(1024);

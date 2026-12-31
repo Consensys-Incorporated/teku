@@ -16,6 +16,7 @@ package tech.pegasys.teku.spec.logic.versions.pq.helpers;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
+import static tech.pegasys.teku.spec.constants.PqConstants.PQ_VALIDATOR_VERSION;
 
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
@@ -85,7 +86,7 @@ class BeaconStateMutatorsPqTest {
     assertThat(requested.getExecutionAddress())
         .isEqualTo(
             Eth1Address.fromBytes(PredicatesPqTest.credentials((byte) 0x02, 4096).slice(12)));
-    assertThat(requested.getVersion()).isZero();
+    assertThat(requested.getVersion()).isEqualTo(PQ_VALIDATOR_VERSION);
     for (final int outOfRange : List.of(0, 31, 8193)) {
       final ValidatorPq defaulted =
           miscHelpers.getValidatorFromDeposit(

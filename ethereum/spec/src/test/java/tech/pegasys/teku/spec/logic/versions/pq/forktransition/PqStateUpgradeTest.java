@@ -15,6 +15,10 @@ package tech.pegasys.teku.spec.logic.versions.pq.forktransition;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static tech.pegasys.teku.spec.config.SpecConfig.FAR_FUTURE_EPOCH;
+import static tech.pegasys.teku.spec.constants.PqConstants.BLS_VALIDATOR_VERSION;
+import static tech.pegasys.teku.spec.constants.PqConstants.COMPOUNDING_VALIDATOR_VERSION;
+import static tech.pegasys.teku.spec.constants.PqConstants.ETH1_VALIDATOR_VERSION;
+import static tech.pegasys.teku.spec.constants.PqConstants.PQ_VALIDATOR_VERSION;
 import static tech.pegasys.teku.spec.constants.PqConstants.XMSS_DEPOSIT_PREFIX;
 
 import java.util.Arrays;
@@ -45,6 +49,7 @@ import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingConso
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingDeposit;
 import tech.pegasys.teku.spec.datastructures.state.versions.electra.PendingPartialWithdrawal;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.BuilderGloas;
+import tech.pegasys.teku.spec.datastructures.state.versions.pq.ValidatorPq;
 import tech.pegasys.teku.spec.datastructures.type.SszPublicKey;
 import tech.pegasys.teku.spec.datastructures.type.SszSignature;
 import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
@@ -109,6 +114,41 @@ class PqStateUpgradeTest {
     assertThat(spec.getActiveValidatorIndices(post, IZAR_EPOCH).toIntArray())
         .contains(0)
         .doesNotContain(VALIDATOR_COUNT - 2, VALIDATOR_COUNT - 1);
+  }
+
+  @Test
+  void validatorsWithoutARegistrationKeepTheVersionOfTheirCredentials() {
+    final BeaconStatePq post =
+        upgrade(
+            state -> {
+              for (int index = 0; index < VALIDATOR_COUNT; index++) {
+                // The first four register no key, and the next four have the same credentials
+                if (index >= 4) {
+                  register(state, index, index, 0, UInt64.ZERO);
+                }
+                if (index < 8) {
+                  final Bytes32 credentials =
+                      Bytes32.wrap(
+                          Bytes.concatenate(
+                              Bytes.of(index % 4), compoundingCredentials(index).slice(1)));
+                  state
+                      .getValidators()
+                      .update(index, validator -> validator.withWithdrawalCredentials(credentials));
+                }
+              }
+            });
+
+    // The prefix 0x03 is unknown, not that of a PQ validator
+    assertThat(post.getValidators().stream().map(PqStateUpgradeTest::version).limit(8))
+        .containsExactly(
+            BLS_VALIDATOR_VERSION,
+            ETH1_VALIDATOR_VERSION,
+            COMPOUNDING_VALIDATOR_VERSION,
+            BLS_VALIDATOR_VERSION,
+            PQ_VALIDATOR_VERSION,
+            PQ_VALIDATOR_VERSION,
+            PQ_VALIDATOR_VERSION,
+            PQ_VALIDATOR_VERSION);
   }
 
   @Test
@@ -390,6 +430,10 @@ class PqStateUpgradeTest {
             SszUInt64.of(UInt64.valueOf(index)),
             SszUInt64.of(ETH.times(eth)),
             SszUInt64.of(UInt64.valueOf(100)));
+  }
+
+  private static int version(final Validator validator) {
+    return ((ValidatorPq) validator).getVersion();
   }
 
   private PendingDeposit pendingDeposit(final Bytes48 pubkey) {
