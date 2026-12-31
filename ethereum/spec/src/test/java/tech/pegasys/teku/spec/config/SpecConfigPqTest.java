@@ -41,8 +41,10 @@ class SpecConfigPqTest {
     assertThat(config.getPtcSizeIzar()).isEqualTo(64);
     assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(576);
     assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(96);
+    assertThat(config.getActivationChurnLimitQuotientIzar()).isEqualTo(UInt64.valueOf(2048));
     assertThat(config.getCoreSize()).isEqualTo(5120);
     assertThat(config.getOrbitSize()).isEqualTo(1024);
+    assertThat(config.getCoreEntryChurnLimitQuotient()).isEqualTo(UInt64.valueOf(32768));
     assertValuesSharedByThePresets(config);
   }
 
@@ -55,8 +57,10 @@ class SpecConfigPqTest {
     assertThat(config.getPtcSizeIzar()).isEqualTo(8);
     assertThat(config.getMaxAttestationSignaturesPerBlock()).isEqualTo(128);
     assertThat(config.getMaxOrbitAttestationSignaturesPerBlock()).isEqualTo(16);
+    assertThat(config.getActivationChurnLimitQuotientIzar()).isEqualTo(UInt64.valueOf(8));
     assertThat(config.getCoreSize()).isEqualTo(224);
     assertThat(config.getOrbitSize()).isEqualTo(32);
+    assertThat(config.getCoreEntryChurnLimitQuotient()).isEqualTo(UInt64.valueOf(16));
     assertValuesSharedByThePresets(config);
   }
 

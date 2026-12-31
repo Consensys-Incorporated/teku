@@ -42,6 +42,7 @@ import tech.pegasys.teku.spec.datastructures.operations.Attestation;
 import tech.pegasys.teku.spec.datastructures.state.Validator;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconStateCache;
+import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.electra.BeaconStateElectra;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.pq.BeaconStatePq;
 import tech.pegasys.teku.spec.datastructures.state.versions.gloas.Builder;
 import tech.pegasys.teku.spec.datastructures.state.versions.pq.AttestingSet;
@@ -218,21 +219,55 @@ public class BeaconStateAccessorsPq extends BeaconStateAccessorsGloas {
   }
 
   /**
-   * get_core_entry_churn_limit: get_exit_churn_limit, in units of quorum drift (an entrant's
+   * get_activation_churn_limit: a share of the core's stake, as the weak subjectivity period
+   * depends on it. Unlike Gloas's limit it has no fixed maximum.
+   */
+  @Override
+  public UInt64 getActivationChurnLimit(final BeaconStateElectra state) {
+    return computeChurnLimit(
+        getCachedTotalCoreBalance(state), configPq.getActivationChurnLimitQuotientIzar());
+  }
+
+  /** get_exit_churn_limit: a share of the core's stake. */
+  @Override
+  public UInt64 getExitChurnLimit(final BeaconStateElectra state) {
+    return computeChurnLimit(
+        getCachedTotalCoreBalance(state), configPq.getChurnLimitQuotientGloas());
+  }
+
+  /** get_consolidation_churn_limit: a share of the core's stake, without a minimum. */
+  @Override
+  public UInt64 getConsolidationChurnLimit(final BeaconStateElectra state) {
+    return roundDownToIncrement(
+        getCachedTotalCoreBalance(state).dividedBy(configPq.getConsolidationChurnLimitQuotient()));
+  }
+
+  /**
+   * get_core_entry_churn_limit: a share of the core's stake, in units of quorum drift (an entrant's
    * effective balance counts once, a displaced core validator's twice).
    *
    * <p>process_attesting_set_update reads it after the effective balance updates of the same epoch
-   * transition, so the total active balance is computed from the state, not taken from the
-   * per-epoch cache.
+   * transition, so the core's balance is computed from the state, not taken from the per-epoch
+   * cache.
    */
   public UInt64 getCoreEntryChurnLimit(final BeaconState state) {
-    final UInt64 totalActiveBalance =
-        getTotalBalance(state, getActiveValidatorIndices(state, getCurrentEpoch(state)));
-    final UInt64 churn =
-        configPq
-            .getMinPerEpochChurnLimitElectra()
-            .max(totalActiveBalance.dividedBy(configPq.getChurnLimitQuotientGloas()));
-    return churn.minusMinZero(churn.mod(configPq.getEffectiveBalanceIncrement()));
+    return computeChurnLimit(getTotalCoreBalance(state), configPq.getCoreEntryChurnLimitQuotient());
+  }
+
+  /** The core's balance before the effective balance updates of the current epoch's transition. */
+  private UInt64 getCachedTotalCoreBalance(final BeaconState state) {
+    return BeaconStateCache.getTransitionCaches(state)
+        .getTotalCoreBalance()
+        .get(getCurrentEpoch(state), __ -> getTotalCoreBalance(state));
+  }
+
+  private UInt64 computeChurnLimit(final UInt64 totalBalance, final UInt64 quotient) {
+    return roundDownToIncrement(
+        configPq.getMinPerEpochChurnLimitElectra().max(totalBalance.dividedBy(quotient)));
+  }
+
+  private UInt64 roundDownToIncrement(final UInt64 amount) {
+    return amount.minus(amount.mod(configPq.getEffectiveBalanceIncrement()));
   }
 
   /** The rank of a validator for the core of an epoch, lowest first (get_core_rank). */

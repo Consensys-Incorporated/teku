@@ -23,8 +23,9 @@ import tech.pegasys.teku.spec.logic.versions.pq.helpers.MiscHelpersPq;
 
 /**
  * compute_weak_subjectivity_period of PQ (weak-subjectivity.md of consensus-specs {@code
- * pq-orbit}): the total is the stake of the core, whose votes justify, and core entry churn joins
- * Gloas's churn terms at weight 1/3, as it already counts a displaced validator's balance twice.
+ * pq-orbit}): the total is the stake of the core, whose votes justify, and the churn limits are
+ * shares of it. Core entry churn joins Gloas's churn terms at weight 1/3, as it already counts a
+ * displaced validator's balance twice.
  */
 public class WeakSubjectivityCalculatorPq extends WeakSubjectivityCalculatorGloas {
 

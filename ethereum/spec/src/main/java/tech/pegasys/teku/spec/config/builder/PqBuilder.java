@@ -39,8 +39,10 @@ public class PqBuilder extends BaseForkBuilder
   private Integer maxValidatorDepositRequestsPerPayload;
   private UInt64 maxEffectiveBalanceIzar;
   private Integer unregisteredValidatorWithdrawabilityDelay;
+  private UInt64 activationChurnLimitQuotientIzar;
   private Integer coreSize;
   private Integer orbitSize;
+  private UInt64 coreEntryChurnLimitQuotient;
   private Integer attestationSubnetCountIzar;
   private Integer subnetsPerNodeIzar;
 
@@ -65,8 +67,10 @@ public class PqBuilder extends BaseForkBuilder
             maxValidatorDepositRequestsPerPayload,
             maxEffectiveBalanceIzar,
             unregisteredValidatorWithdrawabilityDelay,
+            activationChurnLimitQuotientIzar,
             coreSize,
             orbitSize,
+            coreEntryChurnLimitQuotient,
             attestationSubnetCountIzar,
             subnetsPerNodeIzar),
         specConfigAndParent);
@@ -137,6 +141,12 @@ public class PqBuilder extends BaseForkBuilder
     return this;
   }
 
+  public PqBuilder activationChurnLimitQuotientIzar(final UInt64 activationChurnLimitQuotientIzar) {
+    checkNotNull(activationChurnLimitQuotientIzar);
+    this.activationChurnLimitQuotientIzar = activationChurnLimitQuotientIzar;
+    return this;
+  }
+
   public PqBuilder coreSize(final Integer coreSize) {
     checkNotNull(coreSize);
     this.coreSize = coreSize;
@@ -146,6 +156,12 @@ public class PqBuilder extends BaseForkBuilder
   public PqBuilder orbitSize(final Integer orbitSize) {
     checkNotNull(orbitSize);
     this.orbitSize = orbitSize;
+    return this;
+  }
+
+  public PqBuilder coreEntryChurnLimitQuotient(final UInt64 coreEntryChurnLimitQuotient) {
+    checkNotNull(coreEntryChurnLimitQuotient);
+    this.coreEntryChurnLimitQuotient = coreEntryChurnLimitQuotient;
     return this;
   }
 
@@ -196,8 +212,10 @@ public class PqBuilder extends BaseForkBuilder
     constants.put("maxEffectiveBalanceIzar", maxEffectiveBalanceIzar);
     constants.put(
         "unregisteredValidatorWithdrawabilityDelay", unregisteredValidatorWithdrawabilityDelay);
+    constants.put("activationChurnLimitQuotientIzar", activationChurnLimitQuotientIzar);
     constants.put("coreSize", coreSize);
     constants.put("orbitSize", orbitSize);
+    constants.put("coreEntryChurnLimitQuotient", coreEntryChurnLimitQuotient);
     constants.put("attestationSubnetCountIzar", attestationSubnetCountIzar);
     constants.put("subnetsPerNodeIzar", subnetsPerNodeIzar);
     return constants;

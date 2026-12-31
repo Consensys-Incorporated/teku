@@ -83,7 +83,7 @@ class AttestingSetsTest {
             50),
         List.of(0, 8, 20, 28, 36, 56),
         15);
-    assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(188 * ETH));
+    assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(141 * ETH));
     assertThat(post.hashTreeRoot())
         .isEqualTo(root("0x98d8062be6bfbe27aa31da7c390aab907c8d4299b321a6a4652299c9da57a23d"));
   }
@@ -137,7 +137,7 @@ class AttestingSetsTest {
     final BeaconStatePq post = update(state);
 
     assertAttestingSet(post, 11, List.of(61, 46, 31), List.of(10, 13, 17, 24, 27, 51), 57);
-    assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(266 * ETH));
+    assertThat(post.getCoreEntryBalance()).isEqualTo(UInt64.valueOf(210 * ETH));
     assertThat(post.hashTreeRoot())
         .isEqualTo(root("0x926fbd34efefc3e56fd43556b0d28823360e97ef0112406c484c8364f92b35f8"));
   }

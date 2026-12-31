@@ -52,9 +52,13 @@ public interface SpecConfigPq extends SpecConfigHeze, NetworkingSpecConfigPq {
   // Config
   int getUnregisteredValidatorWithdrawabilityDelay();
 
+  UInt64 getActivationChurnLimitQuotientIzar();
+
   int getCoreSize();
 
   int getOrbitSize();
+
+  UInt64 getCoreEntryChurnLimitQuotient();
 
   @Override
   default Optional<SpecConfigPq> toVersionPq() {

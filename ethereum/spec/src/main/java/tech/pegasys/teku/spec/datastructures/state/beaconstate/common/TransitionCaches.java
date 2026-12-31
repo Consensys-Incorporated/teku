@@ -61,7 +61,8 @@ public class TransitionCaches {
           ProgressiveTotalBalancesUpdates.NOOP,
           NoOpCache.getNoOpCache(),
           BuilderIndexCache.NO_OP_INSTANCE,
-          XmssValidatorIndexCache.NO_OP_INSTANCE) {
+          XmssValidatorIndexCache.NO_OP_INSTANCE,
+          NoOpCache.getNoOpCache()) {
 
         @Override
         public TransitionCaches copy() {
@@ -99,6 +100,7 @@ public class TransitionCaches {
   private final Cache<UInt64, BLSPublicKey> buildersPubKeys;
   private final BuilderIndexCache builderIndexCache;
   private final XmssValidatorIndexCache xmssValidatorIndexCache;
+  private final Cache<UInt64, UInt64> totalCoreBalance;
 
   private final Cache<UInt64, Map<UInt64, SyncSubcommitteeAssignments>> syncCommitteeCache;
 
@@ -123,6 +125,7 @@ public class TransitionCaches {
     buildersPubKeys = LRUCache.create(Integer.MAX_VALUE - 1);
     builderIndexCache = new BuilderIndexCache();
     xmssValidatorIndexCache = new XmssValidatorIndexCache();
+    totalCoreBalance = LRUCache.create(MAX_TOTAL_ACTIVE_BALANCE_CACHE);
   }
 
   private TransitionCaches(
@@ -142,7 +145,8 @@ public class TransitionCaches {
       final ProgressiveTotalBalancesUpdates progressiveTotalBalances,
       final Cache<UInt64, BLSPublicKey> buildersPubKeys,
       final BuilderIndexCache builderIndexCache,
-      final XmssValidatorIndexCache xmssValidatorIndexCache) {
+      final XmssValidatorIndexCache xmssValidatorIndexCache,
+      final Cache<UInt64, UInt64> totalCoreBalance) {
     this.activeValidators = activeValidators;
     this.beaconProposerIndex = beaconProposerIndex;
     this.beaconCommittee = beaconCommittee;
@@ -160,6 +164,7 @@ public class TransitionCaches {
     this.buildersPubKeys = buildersPubKeys;
     this.builderIndexCache = builderIndexCache;
     this.xmssValidatorIndexCache = xmssValidatorIndexCache;
+    this.totalCoreBalance = totalCoreBalance;
   }
 
   public void setLatestTotalBalances(final TotalBalances totalBalances) {
@@ -212,6 +217,11 @@ public class TransitionCaches {
   /** (epoch) -> (total balance of active, unslashed validators) cache */
   public Cache<UInt64, UInt64> getTotalActiveUnslashedBalance() {
     return totalActiveUnslashedBalance;
+  }
+
+  /** (epoch) -> (total balance of the epoch's core, in Izar) cache */
+  public Cache<UInt64, UInt64> getTotalCoreBalance() {
+    return totalCoreBalance;
   }
 
   /** (validator index) -> (validator pub key) cache */
@@ -310,6 +320,7 @@ public class TransitionCaches {
         buildersPubKeys.copy(),
         builderIndexCache.copy(),
         // Like validatorIndexCache: a validator's index never changes
-        xmssValidatorIndexCache);
+        xmssValidatorIndexCache,
+        totalCoreBalance.copy());
   }
 }

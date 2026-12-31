@@ -191,7 +191,102 @@ class BeaconStateAccessorsPqTest {
     assertThat(accessors.getTotalCoreBalance(state)).isEqualTo(UInt64.valueOf(6_608L * ETH));
     assertThat(accessors.getTotalActiveBalance(state)).isEqualTo(UInt64.valueOf(7_369L * ETH));
     assertThat(accessors.getBaseRewardPerIncrement(state)).isEqualTo(UInt64.valueOf(21_116));
-    assertThat(accessors.getCoreEntryChurnLimit(state)).isEqualTo(UInt64.valueOf(460L * ETH));
+  }
+
+  // The core has 6,608 ETH. Minimal's quotients are 8 for activations, 16 for exits and core
+  // entry, and 32 for consolidations
+  @Test
+  void churnLimitsAreSharesOfTheCoresStake() {
+    final BeaconStatePq moreStakeInTheOrbit =
+        withEffectiveBalances(
+            state,
+            accessors.getAttestingSet(state, UInt64.valueOf(3)).getOrbit().asListUnboxed(),
+            2_048L * ETH);
+    assertThat(accessors.getTotalActiveBalance(moreStakeInTheOrbit))
+        .isEqualTo(UInt64.valueOf(16_848L * ETH));
+
+    for (final BeaconStatePq each : List.of(state, moreStakeInTheOrbit)) {
+      // Above the maximum of Gloas, 128 ETH in minimal
+      assertThat(accessors.getActivationChurnLimit(each)).isEqualTo(UInt64.valueOf(826L * ETH));
+      assertThat(accessors.getExitChurnLimit(each)).isEqualTo(UInt64.valueOf(413L * ETH));
+      assertThat(accessors.getCoreEntryChurnLimit(each)).isEqualTo(UInt64.valueOf(413L * ETH));
+      assertThat(accessors.getConsolidationChurnLimit(each)).isEqualTo(UInt64.valueOf(206L * ETH));
+    }
+  }
+
+  @Test
+  void onlyCoreEntryCountsTheEffectiveBalanceUpdatesOfItsEpochTransition() {
+    assertThat(accessors.getExitChurnLimit(state)).isEqualTo(UInt64.valueOf(413L * ETH));
+
+    // Validator 1 is in the core. With 32 ETH less the core has 6,576 ETH, and a 16th is 411 ETH
+    final BeaconStatePq updated =
+        withEffectiveBalances(
+            state,
+            List.of(UInt64.ONE),
+            state.getValidators().get(1).getEffectiveBalance().longValue() - 32 * ETH);
+
+    assertThat(accessors.getCoreEntryChurnLimit(updated)).isEqualTo(UInt64.valueOf(411L * ETH));
+    assertThat(accessors.getExitChurnLimit(updated)).isEqualTo(UInt64.valueOf(413L * ETH));
+  }
+
+  private static BeaconStatePq withEffectiveBalances(
+      final BeaconStatePq state, final List<UInt64> indices, final long effectiveBalance) {
+    return state.updatedPq(
+        mutable -> {
+          for (final UInt64 index : indices) {
+            mutable
+                .getValidators()
+                .update(
+                    index.intValue(),
+                    validator -> validator.withEffectiveBalance(UInt64.valueOf(effectiveBalance)));
+          }
+        });
+  }
+
+  @Test
+  void coreEntryChurnHasItsOwnQuotient() {
+    final SpecConfigPq coreEntryQuotient =
+        SpecConfigPq.required(
+            TestSpecFactory.createMinimalPq(
+                    builder ->
+                        builder.pqBuilder(pq -> pq.coreEntryChurnLimitQuotient(UInt64.valueOf(7))))
+                .forMilestone(SpecMilestone.IZAR)
+                .getConfig());
+    final BeaconStateAccessorsPq coreEntryAccessors =
+        new BeaconStateAccessorsPq(coreEntryQuotient, schemaDefinitions, predicates, miscHelpers);
+
+    // A 7th of 6,608 ETH
+    assertThat(coreEntryAccessors.getCoreEntryChurnLimit(state))
+        .isEqualTo(UInt64.valueOf(944L * ETH));
+    assertThat(coreEntryAccessors.getExitChurnLimit(state)).isEqualTo(UInt64.valueOf(413L * ETH));
+  }
+
+  @Test
+  void onlyConsolidationsHaveNoMinimumChurn() {
+    final SpecConfigPq mainnetQuotients =
+        SpecConfigPq.required(
+            TestSpecFactory.createMinimalPq(
+                    builder ->
+                        builder
+                            .gloasBuilder(
+                                gloas ->
+                                    gloas
+                                        .churnLimitQuotientGloas(UInt64.valueOf(32768))
+                                        .consolidationChurnLimitQuotient(UInt64.valueOf(65536)))
+                            .pqBuilder(
+                                pq ->
+                                    pq.activationChurnLimitQuotientIzar(UInt64.valueOf(2048))
+                                        .coreEntryChurnLimitQuotient(UInt64.valueOf(32768))))
+                .forMilestone(SpecMilestone.IZAR)
+                .getConfig());
+    final BeaconStateAccessorsPq mainnetAccessors =
+        new BeaconStateAccessorsPq(mainnetQuotients, schemaDefinitions, predicates, miscHelpers);
+    final UInt64 minimum = UInt64.valueOf(64L * ETH);
+
+    assertThat(mainnetAccessors.getActivationChurnLimit(state)).isEqualTo(minimum);
+    assertThat(mainnetAccessors.getExitChurnLimit(state)).isEqualTo(minimum);
+    assertThat(mainnetAccessors.getCoreEntryChurnLimit(state)).isEqualTo(minimum);
+    assertThat(mainnetAccessors.getConsolidationChurnLimit(state)).isEqualTo(UInt64.ZERO);
   }
 
   @Test

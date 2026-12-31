@@ -47,11 +47,16 @@ class WeakSubjectivityCalculatorPqTest {
   private final Spec spec =
       TestSpecFactory.createMinimalPq(
           builder ->
-              builder.gloasBuilder(
-                  gloas ->
-                      gloas
-                          .churnLimitQuotientGloas(UInt64.valueOf(32768))
-                          .consolidationChurnLimitQuotient(UInt64.valueOf(65536))));
+              builder
+                  .gloasBuilder(
+                      gloas ->
+                          gloas
+                              .churnLimitQuotientGloas(UInt64.valueOf(32768))
+                              .consolidationChurnLimitQuotient(UInt64.valueOf(65536)))
+                  .pqBuilder(
+                      pq ->
+                          pq.activationChurnLimitQuotientIzar(UInt64.valueOf(2048))
+                              .coreEntryChurnLimitQuotient(UInt64.valueOf(32768))));
   private final SpecConfigPq config =
       SpecConfigPq.required(spec.forMilestone(SpecMilestone.IZAR).getConfig());
   private final SchemaDefinitionsPq schemaDefinitions =
@@ -68,10 +73,9 @@ class WeakSubjectivityCalculatorPqTest {
    * test_weak_subjectivity_period_counts_core_stake: the total is the core's stake, not the
    * attesting set's, whose orbit holds most of the stake here.
    *
-   * <p>The attesting set (validators 0-15 at 2,048 ETH) holds 32,768 ETH: exits, activations and
-   * core entry take the 64 ETH minimum, consolidation rounds down to 0. The core (0-5) holds 12,288
-   * ETH, so the period is 256 + 10 * 12,288 / (2 * 85.33 * 100) = 263 epochs; the attesting set's
-   * stake would give 275.
+   * <p>The core (validators 0-5 at 2,048 ETH) holds 12,288 ETH: exits, activations and core entry
+   * take the 64 ETH minimum, consolidation rounds down to 0. The period is 256 + 10 * 12,288 / (2 *
+   * 85.33 * 100) = 263 epochs; the 32,768 ETH of the attesting set (0-15) would give 275.
    */
   @Test
   void weakSubjectivityPeriodCountsCoreStake() {
@@ -85,17 +89,24 @@ class WeakSubjectivityCalculatorPqTest {
    * test_weak_subjectivity_period_counts_core_entry: exit churn counts at weight 2/3 and core entry
    * churn, equal to it, at weight 1/3.
    *
-   * <p>The attesting set holds 263,168 ETH: exits, activations and core entry take the 64 ETH
-   * minimum and consolidation 4 ETH. The core (0-31 at 8,192 ETH) holds 262,144 ETH, so the period
-   * is 256 + 10 * 262,144 / (2 * 89.33 * 100) = 402 epochs. Without core entry churn it would be
-   * 448, and at full weight 355.
+   * <p>The core (0-31 at 8,192 ETH) holds 262,144 ETH: exits and core entry take the 64 ETH
+   * minimum, activations 128 ETH and consolidation 4 ETH. The period is 256 + 10 * 262,144 / (2 *
+   * 110.67 * 100) = 374 epochs. Without core entry churn it would be 402, and at full weight 341.
    */
   @Test
   void weakSubjectivityPeriodCountsCoreEntry() {
     final BeaconState state =
         createState(range(0, 32), range(32, 64), index -> index < 32 ? 8192 : 32);
 
-    assertThat(calculator.computeWeakSubjectivityPeriod(state)).isEqualTo(UInt64.valueOf(402));
+    assertThat(calculator.computeWeakSubjectivityPeriod(state)).isEqualTo(UInt64.valueOf(374));
+  }
+
+  /** The churn limits too are shares of the core's stake alone. */
+  @Test
+  void stakeInTheOrbitDoesNotChangeTheWeakSubjectivityPeriod() {
+    final BeaconState state = createState(range(0, 32), range(32, 64), __ -> 8192);
+
+    assertThat(calculator.computeWeakSubjectivityPeriod(state)).isEqualTo(UInt64.valueOf(374));
   }
 
   private BeaconState createState(

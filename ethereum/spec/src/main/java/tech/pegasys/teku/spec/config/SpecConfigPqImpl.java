@@ -30,8 +30,10 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   private final int maxValidatorDepositRequestsPerPayload;
   private final UInt64 maxEffectiveBalanceIzar;
   private final int unregisteredValidatorWithdrawabilityDelay;
+  private final UInt64 activationChurnLimitQuotientIzar;
   private final int coreSize;
   private final int orbitSize;
+  private final UInt64 coreEntryChurnLimitQuotient;
   private final int attestationSubnetCountIzar;
   private final int subnetsPerNodeIzar;
 
@@ -47,8 +49,10 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
       final int maxValidatorDepositRequestsPerPayload,
       final UInt64 maxEffectiveBalanceIzar,
       final int unregisteredValidatorWithdrawabilityDelay,
+      final UInt64 activationChurnLimitQuotientIzar,
       final int coreSize,
       final int orbitSize,
+      final UInt64 coreEntryChurnLimitQuotient,
       final int attestationSubnetCountIzar,
       final int subnetsPerNodeIzar) {
     super(specConfig);
@@ -62,8 +66,10 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
     this.maxValidatorDepositRequestsPerPayload = maxValidatorDepositRequestsPerPayload;
     this.maxEffectiveBalanceIzar = maxEffectiveBalanceIzar;
     this.unregisteredValidatorWithdrawabilityDelay = unregisteredValidatorWithdrawabilityDelay;
+    this.activationChurnLimitQuotientIzar = activationChurnLimitQuotientIzar;
     this.coreSize = coreSize;
     this.orbitSize = orbitSize;
+    this.coreEntryChurnLimitQuotient = coreEntryChurnLimitQuotient;
     this.attestationSubnetCountIzar = attestationSubnetCountIzar;
     this.subnetsPerNodeIzar = subnetsPerNodeIzar;
   }
@@ -124,6 +130,11 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   }
 
   @Override
+  public UInt64 getActivationChurnLimitQuotientIzar() {
+    return activationChurnLimitQuotientIzar;
+  }
+
+  @Override
   public int getCoreSize() {
     return coreSize;
   }
@@ -131,6 +142,11 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
   @Override
   public int getOrbitSize() {
     return orbitSize;
+  }
+
+  @Override
+  public UInt64 getCoreEntryChurnLimitQuotient() {
+    return coreEntryChurnLimitQuotient;
   }
 
   @Override
@@ -169,8 +185,10 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         && maxEffectiveBalanceIzar.equals(that.maxEffectiveBalanceIzar)
         && unregisteredValidatorWithdrawabilityDelay
             == that.unregisteredValidatorWithdrawabilityDelay
+        && activationChurnLimitQuotientIzar.equals(that.activationChurnLimitQuotientIzar)
         && coreSize == that.coreSize
         && orbitSize == that.orbitSize
+        && coreEntryChurnLimitQuotient.equals(that.coreEntryChurnLimitQuotient)
         && attestationSubnetCountIzar == that.attestationSubnetCountIzar
         && subnetsPerNodeIzar == that.subnetsPerNodeIzar;
   }
@@ -189,8 +207,10 @@ public class SpecConfigPqImpl extends DelegatingSpecConfigHeze implements SpecCo
         maxValidatorDepositRequestsPerPayload,
         maxEffectiveBalanceIzar,
         unregisteredValidatorWithdrawabilityDelay,
+        activationChurnLimitQuotientIzar,
         coreSize,
         orbitSize,
+        coreEntryChurnLimitQuotient,
         attestationSubnetCountIzar,
         subnetsPerNodeIzar);
   }
