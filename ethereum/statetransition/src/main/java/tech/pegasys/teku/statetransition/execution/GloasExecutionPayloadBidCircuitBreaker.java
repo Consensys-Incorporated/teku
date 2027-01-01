@@ -159,7 +159,11 @@ public class GloasExecutionPayloadBidCircuitBreaker implements ExecutionPayloadB
         final Bytes32 ancestorRoot = maybeAncestorRoot.get();
         final Optional<UInt64> maybeAncestorSlot = forkChoiceStrategy.blockSlot(ancestorRoot);
         if (maybeAncestorSlot.isEmpty()) {
-          return true;
+          // Fork choice tracks the parent, so it also tracks its ancestors back to the finalized
+          // block. Reaching an untracked one means the walk is past the finalized block.
+          // Consecutive faults: only blocks from the finalized one onwards.
+          // Total faults: the whole window, including faults recorded before finalization.
+          break;
         }
         if (maybeAncestorSlot.get().isGreaterThanOrEqualTo(firstSlotOfInspectionWindow)) {
           getBlockPayloadStatus(ancestorRoot)
@@ -195,6 +199,11 @@ public class GloasExecutionPayloadBidCircuitBreaker implements ExecutionPayloadB
       final Map<UInt64, Integer> consecutiveUnavailablePayloadsByBuilderIndex) {
     if (hasAvailablePayload(forkChoiceStrategy, observedBlock.blockRoot())) {
       recordAvailablePayload(observedBlock, state);
+      consecutiveUnavailablePayloadsByBuilderIndex.remove(observedBlock.builderIndex());
+    } else if (forkChoiceStrategy.blockSlot(observedBlock.blockRoot()).isEmpty()) {
+      // Finality advanced since the walk and the block was pruned together with its payload, so
+      // whether the payload was available is unknown. Don't record a fault, and don't join the
+      // faults on either side of the block into one streak.
       consecutiveUnavailablePayloadsByBuilderIndex.remove(observedBlock.builderIndex());
     } else {
       final int consecutiveUnavailablePayloads =

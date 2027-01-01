@@ -19,6 +19,7 @@ import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.spec.datastructures.forkchoice.ForkChoicePayloadStatus.PAYLOAD_STATUS_FULL;
 
 import java.util.Optional;
+import java.util.Set;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.bls.BLSPublicKey;
@@ -26,12 +27,17 @@ import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.BlockCheckpoints;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeData;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ProtoNodeValidationStatus;
 import tech.pegasys.teku.spec.datastructures.forkchoice.ReadOnlyForkChoiceStrategy;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.BeaconState;
 import tech.pegasys.teku.spec.datastructures.state.beaconstate.versions.gloas.MutableBeaconStateGloas;
+import tech.pegasys.teku.spec.generator.ChainBuilder.BlockOptions;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.storage.client.ChainUpdater;
+import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
+import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 
 public class GloasExecutionPayloadBidCircuitBreakerTest {
 
@@ -164,14 +170,123 @@ public class GloasExecutionPayloadBidCircuitBreakerTest {
   }
 
   @Test
-  public void shouldEngageWhenAncestorSlotIsUnavailable() {
-    final GloasExecutionPayloadBidCircuitBreaker circuitBreaker = createCircuitBreaker(4, 1, 1);
-    final Bytes32 blockAtSlot9 = availablePayload();
-    when(forkChoiceStrategy.getAncestor(parentRoot, UInt64.valueOf(9)))
-        .thenReturn(Optional.of(blockAtSlot9));
-    when(forkChoiceStrategy.blockSlot(blockAtSlot9)).thenReturn(Optional.empty());
+  public void shouldOnlyInspectBlocksFromFinalizedBlockOnwards() {
+    final GloasExecutionPayloadBidCircuitBreaker circuitBreaker = createCircuitBreaker(4, 0, 3);
+    final Bytes32 blockBeforeFinalized = unavailablePayload();
+    setAncestor(circuitBreaker, 7, blockBeforeFinalized, 13);
+    setAncestor(circuitBreaker, 8, unavailablePayload(), 12);
+    setAncestor(circuitBreaker, 9, unavailablePayload(), 12);
+    removeFromForkChoice(blockBeforeFinalized);
 
-    assertThat(circuitBreaker.isEngaged(parentRoot, stateAtSlot(10))).isTrue();
+    final BeaconState state = stateAtSlot(10);
+    assertThat(circuitBreaker.isEngaged(parentRoot, state)).isFalse();
+    assertThat(circuitBreaker.isBuilderAllowed(UInt64.valueOf(12), state)).isFalse();
+    assertThat(circuitBreaker.isBuilderAllowed(UInt64.valueOf(13), state)).isTrue();
+  }
+
+  @Test
+  public void shouldKeepFaultRecordedBeforeBlockWasFinalized() {
+    final GloasExecutionPayloadBidCircuitBreaker circuitBreaker = createCircuitBreaker(8, 1, 3);
+    final BLSPublicKey builderPubkey = dataStructureUtil.randomPublicKey();
+    final Bytes32 blockAtSlot7 = unavailablePayload();
+    setAncestor(circuitBreaker, 7, blockAtSlot7, builderIndex.intValue());
+
+    final BeaconState stateAtSlot8 = stateAtSlotWithBuilderPubkey(8, builderPubkey);
+    assertThat(circuitBreaker.isEngaged(parentRoot, stateAtSlot8)).isFalse();
+    assertThat(circuitBreaker.isBuilderAllowed(builderIndex, stateAtSlot8)).isTrue();
+
+    removeFromForkChoice(blockAtSlot7);
+    setAncestor(circuitBreaker, 9, unavailablePayload(), builderIndex.intValue());
+
+    final BeaconState stateAtSlot10 = stateAtSlotWithBuilderPubkey(10, builderPubkey);
+    assertThat(circuitBreaker.isEngaged(parentRoot, stateAtSlot10)).isFalse();
+    assertThat(circuitBreaker.isBuilderAllowed(builderIndex, stateAtSlot10)).isFalse();
+  }
+
+  @Test
+  public void shouldRestartConsecutiveFaultStreakAtFinalizedBlock() {
+    final GloasExecutionPayloadBidCircuitBreaker circuitBreaker = createCircuitBreaker(8, 5, 1);
+    final BLSPublicKey builderPubkey = dataStructureUtil.randomPublicKey();
+    final Bytes32 blockAtSlot7 = unavailablePayload();
+    setAncestor(circuitBreaker, 7, blockAtSlot7, builderIndex.intValue());
+
+    final BeaconState stateAtSlot8 = stateAtSlotWithBuilderPubkey(8, builderPubkey);
+    assertThat(circuitBreaker.isEngaged(parentRoot, stateAtSlot8)).isFalse();
+
+    removeFromForkChoice(blockAtSlot7);
+    setAncestor(circuitBreaker, 9, unavailablePayload(), builderIndex.intValue());
+
+    final BeaconState stateAtSlot10 = stateAtSlotWithBuilderPubkey(10, builderPubkey);
+    assertThat(circuitBreaker.isEngaged(parentRoot, stateAtSlot10)).isFalse();
+    assertThat(circuitBreaker.isBuilderAllowed(builderIndex, stateAtSlot10)).isTrue();
+  }
+
+  @Test
+  public void shouldNotCountBlockPrunedDuringInspectionAsPayloadFault() {
+    final GloasExecutionPayloadBidCircuitBreaker circuitBreaker = createCircuitBreaker(4, 0, 0);
+    final Bytes32 blockAtSlot8 = unavailablePayload();
+    setAncestor(circuitBreaker, 8, blockAtSlot8, builderIndex.intValue());
+    setAncestor(circuitBreaker, 9, availablePayload(), builderIndex.intValue());
+    removeFromForkChoiceAfterWalk(blockAtSlot8, 8);
+
+    final BeaconState state = stateAtSlot(10);
+    assertThat(circuitBreaker.isEngaged(parentRoot, state)).isFalse();
+    assertThat(circuitBreaker.isBuilderAllowed(builderIndex, state)).isTrue();
+  }
+
+  @Test
+  public void shouldNotCountFaultsAroundBlockPrunedDuringInspectionAsConsecutive() {
+    final GloasExecutionPayloadBidCircuitBreaker circuitBreaker = createCircuitBreaker(4, 3, 1);
+    final Bytes32 blockAtSlot8 = unavailablePayload();
+    setAncestor(circuitBreaker, 7, unavailablePayload(), builderIndex.intValue());
+    setAncestor(circuitBreaker, 8, blockAtSlot8, builderIndex.intValue());
+    setAncestor(circuitBreaker, 9, unavailablePayload(), builderIndex.intValue());
+    removeFromForkChoiceAfterWalk(blockAtSlot8, 8);
+
+    final BeaconState state = stateAtSlot(10);
+    assertThat(circuitBreaker.isEngaged(parentRoot, state)).isFalse();
+    assertThat(circuitBreaker.isBuilderAllowed(builderIndex, state)).isTrue();
+  }
+
+  @Test
+  public void shouldNotEngageWhenFinalizedBlockIsInsideInspectionWindow() {
+    // With 8 slots per epoch the finalized block is normally inside the default window of 32 slots
+    final Spec minimalSpec = TestSpecFactory.createMinimalGloas();
+    final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault(minimalSpec);
+    final ChainUpdater chainUpdater = storageSystem.chainUpdater();
+    chainUpdater.initializeGenesis();
+    final GloasExecutionPayloadBidCircuitBreaker circuitBreaker =
+        new GloasExecutionPayloadBidCircuitBreaker(
+            minimalSpec, 32, 1, 3, storageSystem.recentChainData()::getForkChoiceStrategy);
+
+    // Two blocks without a payload before the finalized slot 16, and two after it
+    final Set<Integer> slotsWithoutPayload = Set.of(12, 14, 30, 32);
+    for (int slot = 1; slot < 40; slot++) {
+      final SignedBlockAndState block =
+          chainUpdater.advanceChain(
+              UInt64.valueOf(slot),
+              BlockOptions.create()
+                  .setWithholdExecutionPayload(slotsWithoutPayload.contains(slot)));
+      circuitBreaker.recordBlockBuilder(
+          block.getRoot(), block.getSlot(), UInt64.valueOf(slot < 16 ? 11 : 12));
+    }
+    chainUpdater.finalizeEpoch(2);
+
+    final Bytes32 headRoot = storageSystem.chainBuilder().getLatestBlockAndState().getRoot();
+    final ReadOnlyForkChoiceStrategy realForkChoiceStrategy =
+        storageSystem.recentChainData().getForkChoiceStrategy().orElseThrow();
+    final Bytes32 blockBeforeFinalized =
+        realForkChoiceStrategy.getAncestor(headRoot, UInt64.valueOf(15)).orElseThrow();
+    assertThat(realForkChoiceStrategy.blockSlot(blockBeforeFinalized)).isEmpty();
+
+    final BeaconState state =
+        new DataStructureUtil(minimalSpec)
+            .stateBuilderGloas(10, 13, 10)
+            .slot(UInt64.valueOf(40))
+            .build();
+    assertThat(circuitBreaker.isEngaged(headRoot, state)).isFalse();
+    assertThat(circuitBreaker.isBuilderAllowed(UInt64.valueOf(11), state)).isTrue();
+    assertThat(circuitBreaker.isBuilderAllowed(UInt64.valueOf(12), state)).isFalse();
   }
 
   @Test
@@ -321,6 +436,17 @@ public class GloasExecutionPayloadBidCircuitBreakerTest {
 
   private void setBlockSlot(final Bytes32 blockRoot, final int slot) {
     when(forkChoiceStrategy.blockSlot(blockRoot)).thenReturn(Optional.of(UInt64.valueOf(slot)));
+  }
+
+  private void removeFromForkChoice(final Bytes32 blockRoot) {
+    when(forkChoiceStrategy.blockSlot(blockRoot)).thenReturn(Optional.empty());
+  }
+
+  private void removeFromForkChoiceAfterWalk(final Bytes32 blockRoot, final int slot) {
+    // The walk looks the slot up once. Any later lookup sees the block as pruned
+    when(forkChoiceStrategy.blockSlot(blockRoot))
+        .thenReturn(Optional.of(UInt64.valueOf(slot)))
+        .thenReturn(Optional.empty());
   }
 
   private BeaconState stateAtSlot(final int slot) {
