@@ -17,8 +17,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
+import static tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection.DISABLED;
+import static tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection.ENABLED;
 
 import java.util.Collections;
 import java.util.List;
@@ -28,6 +32,9 @@ import java.util.concurrent.ExecutionException;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import tech.pegasys.teku.api.exceptions.BadRequestException;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
@@ -52,6 +59,7 @@ import tech.pegasys.teku.statetransition.forkchoice.ForkChoiceNotifier;
 import tech.pegasys.teku.statetransition.forkchoice.ProposersDataManager;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeContributionPool;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.statetransition.validatorcache.ActiveValidatorChannel;
 import tech.pegasys.teku.storage.client.RecentChainData;
@@ -92,26 +100,7 @@ public class NodeDataProviderTest {
 
   @BeforeEach
   public void setup() {
-    provider =
-        new NodeDataProvider(
-            attestationPool,
-            attesterSlashingPool,
-            proposerSlashingPool,
-            voluntaryExitPool,
-            blsToExecutionChangePool,
-            syncCommitteeContributionPool,
-            blockBlobSidecarsTrackersPool,
-            attestationManager,
-            false,
-            validatorChannel,
-            proposersDataManager,
-            forkChoiceNotifier,
-            recentChainData,
-            dataColumnSidecarManager,
-            custodyGroupCountManager,
-            payloadAttestationPool,
-            proposerPreferencesManager,
-            spec);
+    provider = createProvider(spec, ENABLED);
   }
 
   @Test
@@ -272,32 +261,92 @@ public class NodeDataProviderTest {
     assertThat(provider.areProposersPreparedByValidatorClients()).isFalse();
   }
 
+  @ParameterizedTest
+  @EnumSource(
+      value = SpecMilestone.class,
+      names = {"FULU", "GLOAS", "HEZE"})
+  void postAttesterSlashing_shouldRejectBeforePoolWhenAttesterSlashingsAreDisabled(
+      final SpecMilestone milestone) {
+    final Spec disablingSpec =
+        TestSpecFactory.createMinimalWithAttesterSlashingsDisabledEpoch(milestone, UInt64.ONE);
+    provider = createProvider(disablingSpec, ENABLED);
+    when(recentChainData.getCurrentSlot())
+        .thenReturn(Optional.of(disablingSpec.computeStartSlotAtEpoch(UInt64.ONE)));
+
+    final SafeFuture<InternalValidationResult> result =
+        provider.postAttesterSlashing(
+            new DataStructureUtil(disablingSpec).randomAttesterSlashing());
+
+    assertThatSafeFuture(result)
+        .isCompletedExceptionallyWith(BadRequestException.class)
+        .hasMessage(AttesterSlashingRejection.SLASHING_REJECTED);
+    verify(attesterSlashingPool, never()).addLocal(any());
+  }
+
+  @Test
+  void postAttesterSlashing_shouldAddToPoolBeforeAttesterSlashingsAreDisabled() {
+    final Spec disablingSpec =
+        TestSpecFactory.createMinimalWithAttesterSlashingsDisabledEpoch(
+            SpecMilestone.GLOAS, UInt64.ONE);
+    provider = createProvider(disablingSpec, ENABLED);
+    when(recentChainData.getCurrentSlot())
+        .thenReturn(Optional.of(disablingSpec.computeStartSlotAtEpoch(UInt64.ONE).decrement()));
+
+    assertSlashingIsAddedToPool(disablingSpec);
+  }
+
+  @Test
+  void postAttesterSlashing_shouldAddToPoolWhenRejectionIsOff() {
+    final Spec disablingSpec =
+        TestSpecFactory.createMinimalWithAttesterSlashingsDisabledEpoch(
+            SpecMilestone.GLOAS, UInt64.ONE);
+    provider = createProvider(disablingSpec, DISABLED);
+    when(recentChainData.getCurrentSlot())
+        .thenReturn(Optional.of(disablingSpec.computeStartSlotAtEpoch(UInt64.ONE)));
+
+    assertSlashingIsAddedToPool(disablingSpec);
+  }
+
+  private void assertSlashingIsAddedToPool(final Spec slashingSpec) {
+    final AttesterSlashing slashing = new DataStructureUtil(slashingSpec).randomAttesterSlashing();
+    when(attesterSlashingPool.addLocal(slashing))
+        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
+
+    assertThat(provider.postAttesterSlashing(slashing))
+        .isCompletedWithValue(InternalValidationResult.ACCEPT);
+  }
+
+  private NodeDataProvider createProvider(
+      final Spec providerSpec, final AttesterSlashingRejection attesterSlashingRejection) {
+    return new NodeDataProvider(
+        attestationPool,
+        attesterSlashingPool,
+        attesterSlashingRejection,
+        proposerSlashingPool,
+        voluntaryExitPool,
+        blsToExecutionChangePool,
+        syncCommitteeContributionPool,
+        blockBlobSidecarsTrackersPool,
+        attestationManager,
+        false,
+        validatorChannel,
+        proposersDataManager,
+        forkChoiceNotifier,
+        recentChainData,
+        dataColumnSidecarManager,
+        custodyGroupCountManager,
+        payloadAttestationPool,
+        proposerPreferencesManager,
+        providerSpec);
+  }
+
   private Spec setUpMockedSpec() {
     final Spec specMock = mock(Spec.class);
     final SpecVersion specVersionMock = mock(SpecVersion.class);
     final SpecMilestone specMilestone = mock(SpecMilestone.class);
     when(specVersionMock.getMilestone()).thenReturn(specMilestone);
     when(specMock.atSlot(any())).thenReturn(specVersionMock);
-    provider =
-        new NodeDataProvider(
-            attestationPool,
-            attesterSlashingPool,
-            proposerSlashingPool,
-            voluntaryExitPool,
-            blsToExecutionChangePool,
-            syncCommitteeContributionPool,
-            blockBlobSidecarsTrackersPool,
-            attestationManager,
-            false,
-            validatorChannel,
-            proposersDataManager,
-            forkChoiceNotifier,
-            recentChainData,
-            dataColumnSidecarManager,
-            custodyGroupCountManager,
-            payloadAttestationPool,
-            proposerPreferencesManager,
-            specMock);
+    provider = createProvider(specMock, ENABLED);
     return specMock;
   }
 }

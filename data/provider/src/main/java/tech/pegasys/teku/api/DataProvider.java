@@ -35,6 +35,7 @@ import tech.pegasys.teku.statetransition.forkchoice.ProposersDataManager;
 import tech.pegasys.teku.statetransition.lightclient.LightClientUpdateStore;
 import tech.pegasys.teku.statetransition.payloadattestation.PayloadAttestationPool;
 import tech.pegasys.teku.statetransition.synccommittee.SyncCommitteeContributionPool;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
 import tech.pegasys.teku.statetransition.validatorcache.ActiveValidatorChannel;
 import tech.pegasys.teku.storage.client.BlobReconstructionProvider;
 import tech.pegasys.teku.storage.client.BlobSidecarReconstructionProvider;
@@ -115,6 +116,8 @@ public class DataProvider {
     private AttestationManager attestationManager;
     private ActiveValidatorChannel activeValidatorChannel;
     private OperationPool<AttesterSlashing> attesterSlashingPool;
+    private AttesterSlashingRejection attesterSlashingRejection =
+        AttesterSlashingRejection.DISABLED;
     private OperationPool<ProposerSlashing> proposerSlashingPool;
     private OperationPool<SignedVoluntaryExit> voluntaryExitPool;
     private OperationPool<SignedBlsToExecutionChange> blsToExecutionChangePool;
@@ -193,6 +196,12 @@ public class DataProvider {
       return this;
     }
 
+    public Builder attesterSlashingRejection(
+        final AttesterSlashingRejection attesterSlashingRejection) {
+      this.attesterSlashingRejection = attesterSlashingRejection;
+      return this;
+    }
+
     public Builder proposerSlashingPool(
         final OperationPool<ProposerSlashing> proposerSlashingPool) {
       this.proposerSlashingPool = proposerSlashingPool;
@@ -261,6 +270,7 @@ public class DataProvider {
           new NodeDataProvider(
               attestationPool,
               attesterSlashingPool,
+              attesterSlashingRejection,
               proposerSlashingPool,
               voluntaryExitPool,
               blsToExecutionChangePool,

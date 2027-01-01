@@ -77,11 +77,14 @@
       "content" : {
         "application/json" : {
           "schema" : {
+            "title" : "AttesterSlashing",
             "type" : "object",
             "oneOf" : [ {
+              "$ref" : "#/components/schemas/AttesterSlashingPhase0"
+            }, {
               "$ref" : "#/components/schemas/AttesterSlashingElectra"
             }, {
-              "$ref" : "#/components/schemas/AttesterSlashingPhase0"
+              "$ref" : "#/components/schemas/AttesterSlashingGloas"
             } ]
           }
         }
