@@ -30,12 +30,16 @@ public class MerkleProofTestFinder implements TestFinder {
   @MustBeClosed
   public Stream<TestDefinition> findTests(
       final String fork, final String config, final Path testRoot) throws IOException {
-    final Path merkleProofTestDir = testRoot.resolve("merkle_proof");
-    if (!Files.exists(merkleProofTestDir)) {
-      return Stream.empty();
-    }
-    return Files.list(merkleProofTestDir)
+    return Stream.concat(
+            list(testRoot.resolve("merkle_proof")),
+            Stream.of(testRoot.resolve("light_client").resolve("single_merkle_proof"))
+                .filter(Files::exists))
         .flatMap(unchecked(dir -> findMerkleProofTests(fork, config, testRoot, dir)));
+  }
+
+  @MustBeClosed
+  private Stream<Path> list(final Path directory) throws IOException {
+    return Files.exists(directory) ? Files.list(directory) : Stream.empty();
   }
 
   @MustBeClosed

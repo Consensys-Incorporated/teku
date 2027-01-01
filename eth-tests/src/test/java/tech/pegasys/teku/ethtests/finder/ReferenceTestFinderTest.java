@@ -49,7 +49,9 @@ class ReferenceTestFinderTest {
             "minimal/phase0/shuffling/core/shuffle/mapping.yaml",
             "minimal/phase0/bls/sign/case_1/data.yaml",
             "minimal/deneb/kzg/blob_to_kzg_commitment/case_1/data.yaml",
-            "minimal/deneb/merkle_proof/BeaconBlockBody/blob_kzg_commitments_merkle_proof/case_1/proof.yaml"));
+            "minimal/deneb/merkle_proof/BeaconBlockBody/blob_kzg_commitments_merkle_proof/case_1/proof.yaml",
+            "minimal/deneb/light_client/single_merkle_proof/BeaconState/case_1/proof.yaml",
+            "minimal/deneb/light_client/update_ranking/pyspec_tests/case_1/meta.yaml"));
     zip(archives.resolve("bls.zip"), List.of("bls/verify/verify_case_1.yaml"));
     zip(
         archives.resolve("slashing-protection-interchange.zip"),
@@ -126,6 +128,18 @@ class ReferenceTestFinderTest {
                 "merkle_proof/BeaconBlockBody",
                 "blob_kzg_commitments_merkle_proof/case_1",
                 "merkle_proof/BeaconBlockBody/blob_kzg_commitments_merkle_proof/case_1"),
+            tuple(
+                "deneb",
+                "minimal",
+                "light_client/single_merkle_proof",
+                "BeaconState/case_1",
+                "light_client/single_merkle_proof/BeaconState/case_1"),
+            tuple(
+                "deneb",
+                "minimal",
+                "light_client/update_ranking",
+                "case_1",
+                "light_client/update_ranking/pyspec_tests/case_1"),
             tuple(
                 "",
                 "slashing-protection-interchange",

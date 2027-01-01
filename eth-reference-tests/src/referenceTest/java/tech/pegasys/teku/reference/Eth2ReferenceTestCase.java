@@ -19,6 +19,7 @@ import tech.pegasys.teku.ethtests.TestFork;
 import tech.pegasys.teku.ethtests.finder.TestDefinition;
 import tech.pegasys.teku.reference.altair.fork.ForkUpgradeTestExecutor;
 import tech.pegasys.teku.reference.altair.fork.TransitionTestExecutor;
+import tech.pegasys.teku.reference.altair.light_client.LightClientTests;
 import tech.pegasys.teku.reference.altair.rewards.RewardsTestExecutorAltair;
 import tech.pegasys.teku.reference.altair.rewards.RewardsTestExecutorBellatrix;
 import tech.pegasys.teku.reference.common.epoch_processing.EpochProcessingTestExecutor;
@@ -54,10 +55,7 @@ public abstract class Eth2ReferenceTestCase {
           .putAll(GossipTests.GOSSIP_TEST_TYPES)
           .putAll(ForkChoiceTestExecutor.FAST_CONFIRMATION_TEST_TYPES)
           .put("slashing-protection-interchange", new SlashingProtectionInterchangeTestExecutor())
-          .put("light_client/single_merkle_proof", TestExecutor.IGNORE_TESTS)
-          .put("light_client/sync", TestExecutor.IGNORE_TESTS)
-          .put("light_client/update_ranking", TestExecutor.IGNORE_TESTS)
-          .put("light_client/data_collection", TestExecutor.IGNORE_TESTS)
+          .putAll(LightClientTests.LIGHT_CLIENT_TEST_TYPES)
           .build();
 
   private static final ImmutableMap<String, TestExecutor> PHASE_0_TEST_TYPES =
