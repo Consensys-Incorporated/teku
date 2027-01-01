@@ -31,7 +31,9 @@ import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
+import tech.pegasys.teku.bls.BLSSignature;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
+import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -39,6 +41,7 @@ import tech.pegasys.teku.spec.SpecVersion;
 import tech.pegasys.teku.spec.TestSpecContext;
 import tech.pegasys.teku.spec.TestSpecInvocationContextProvider.SpecContext;
 import tech.pegasys.teku.spec.datastructures.blocks.BeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBid;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadBidSchema;
 import tech.pegasys.teku.spec.datastructures.epbs.versions.gloas.ExecutionPayloadEnvelope;
@@ -55,6 +58,9 @@ import tech.pegasys.teku.spec.logic.common.helpers.MiscHelpers;
 import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.schemas.SchemaDefinitionsGloas;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
+import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
+import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 
 @TestSpecContext(milestone = {SpecMilestone.GLOAS})
 public class ExecutionPayloadGossipValidatorTest {
@@ -498,6 +504,91 @@ public class ExecutionPayloadGossipValidatorTest {
             validator.validate(
                 signedEnvelope, Optional.of(BroadcastValidationLevel.CONSENSUS_AND_EQUIVOCATION)))
         .isCompletedWithValue(ACCEPT);
+  }
+
+  @TestTemplate
+  void shouldRejectEnvelopeReferencingOriginalBlockAfterValidEquivocationRecorded(
+      final SpecContext specContext) {
+    final Spec realSpec = specContext.getSpec();
+    final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault(realSpec);
+    storageSystem.chainUpdater().initializeGenesis();
+    final UInt64 nextSlot = storageSystem.recentChainData().getHeadSlot().plus(UInt64.ONE);
+    storageSystem.chainUpdater().setCurrentSlot(nextSlot);
+
+    final BlockGossipValidator realBlockGossipValidator =
+        new BlockGossipValidator(
+            realSpec,
+            new GossipValidationHelper(
+                realSpec,
+                StubTimeProvider.withTimeInMillis(
+                    storageSystem.recentChainData().getStore().getTimeInMillis()),
+                storageSystem.recentChainData(),
+                storageSystem.getMetricsSystem()),
+            mock(ReceivedBlockEventsChannel.class),
+            AttesterSlashingRejection.ENABLED);
+
+    final SignedBeaconBlock originalSignedBlock =
+        storageSystem.chainBuilder().generateBlockAtSlot(nextSlot).getBlock();
+    final BeaconBlock rivalUnsignedBlock =
+        new BeaconBlock(
+            realSpec.getGenesisSchemaDefinitions().getBeaconBlockSchema(),
+            originalSignedBlock.getSlot(),
+            originalSignedBlock.getProposerIndex(),
+            originalSignedBlock.getParentRoot(),
+            Bytes32.fromHexString("0x" + "88".repeat(32)),
+            originalSignedBlock.getMessage().getBody());
+    final BLSSignature rivalSignature =
+        storageSystem
+            .chainBuilder()
+            .getSigner(originalSignedBlock.getProposerIndex().intValue())
+            .signBlock(
+                rivalUnsignedBlock,
+                storageSystem.chainBuilder().getLatestBlockAndState().getState().getForkInfo())
+            .join();
+    final SignedBeaconBlock rivalSignedBlock =
+        SignedBeaconBlock.create(realSpec, rivalUnsignedBlock, rivalSignature);
+
+    assertThatSafeFuture(realBlockGossipValidator.validate(originalSignedBlock, true))
+        .isCompletedWithValue(ACCEPT);
+    assertThatSafeFuture(realBlockGossipValidator.validate(rivalSignedBlock, true))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+
+    final ExecutionPayloadGossipValidator validatorWithRealBlockValidator =
+        new ExecutionPayloadGossipValidator(
+            spec, gossipValidationHelper, realBlockGossipValidator, invalidBlockRoots);
+
+    final BeaconBlock originalBeaconBlock = originalSignedBlock.getMessage();
+    final SignedExecutionPayloadEnvelope matchingSignedEnvelope =
+        storageSystem
+            .chainBuilder()
+            .getExecutionPayload(originalBeaconBlock.getRoot())
+            .orElseThrow();
+    final ExecutionPayload matchingPayload = matchingSignedEnvelope.getMessage().getPayload();
+
+    when(gossipValidationHelper.getSlotForBlockRoot(originalBeaconBlock.getRoot()))
+        .thenReturn(Optional.of(nextSlot));
+    when(gossipValidationHelper.isBeforeFinalizedSlot(nextSlot)).thenReturn(false);
+    when(gossipValidationHelper.retrieveBlockByRoot(originalBeaconBlock.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(originalBeaconBlock)));
+    final SpecVersion specVersion = spec.atSlot(slot);
+    when(spec.atSlot(nextSlot)).thenReturn(specVersion);
+    when(spec.computeTimeAtSlot(any(BeaconState.class), eq(nextSlot)))
+        .thenReturn(matchingPayload.getTimestamp());
+    final BeaconState matchingBlockState =
+        createBlockState(
+            matchingPayload.getParentHash(),
+            ExecutionPayloadCapella.required(matchingPayload).getWithdrawals().asList());
+    when(gossipValidationHelper.getStateAtBlockRoot(originalBeaconBlock.getRoot()))
+        .thenReturn(SafeFuture.completedFuture(Optional.of(matchingBlockState)));
+
+    assertThatSafeFuture(
+            validatorWithRealBlockValidator.validate(
+                matchingSignedEnvelope,
+                Optional.of(BroadcastValidationLevel.CONSENSUS_AND_EQUIVOCATION)))
+        .isCompletedWithValue(
+            reject(
+                "Execution payload envelope's beacon block with root %s is an equivocation",
+                originalBeaconBlock.getRoot()));
   }
 
   private BeaconBlock mockBlockWithMatchingBid() {
