@@ -15,762 +15,446 @@ package tech.pegasys.teku.validator.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.logging.StatusLogger.STATUS_LOG;
 
 import java.time.Duration;
-import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.apache.logging.log4j.Level;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import tech.pegasys.infrastructure.logging.LogCaptor;
 import tech.pegasys.teku.api.migrated.ValidatorLivenessAtEpoch;
 import tech.pegasys.teku.bls.BLSPublicKey;
+import tech.pegasys.teku.infrastructure.async.Cancellable;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.StubAsyncRunner;
-import tech.pegasys.teku.infrastructure.logging.StatusLogger;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
+import tech.pegasys.teku.spec.datastructures.genesis.GenesisData;
+import tech.pegasys.teku.spec.signatures.Signer;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.validator.api.ValidatorApiChannel;
 import tech.pegasys.teku.validator.beaconnode.GenesisDataProvider;
 import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector;
+import tech.pegasys.teku.validator.client.doppelganger.DoppelgangerDetector.DetectionResult;
+import tech.pegasys.teku.validator.client.loader.OwnedValidators;
+import tech.pegasys.teku.validator.client.slashingriskactions.SlashingRiskAction;
 
-public class DoppelgangerDetectorTest {
-  private final StatusLogger statusLog = mock(StatusLogger.class);
+class DoppelgangerDetectorTest {
+  private static final Duration POLL_DELAY = Duration.ofSeconds(2);
+  private static final UInt64 TWO = UInt64.valueOf(2);
+  private static final GenesisData GENESIS_DATA = new GenesisData(UInt64.ZERO, Bytes32.ZERO);
+
   private final Spec spec = TestSpecFactory.createDefault();
-  private final DataStructureUtil dataStructureUtil = new DataStructureUtil(spec);
-  private final StubTimeProvider timeProvider = StubTimeProvider.withTimeInSeconds(10);
-  private final StubAsyncRunner asyncRunner = new StubAsyncRunner(timeProvider);
-  private final ValidatorApiChannel validatorApiChannel = mock(ValidatorApiChannel.class);
-  private final GenesisDataProvider genesisDataProvider = mock(GenesisDataProvider.class);
-  private LogCaptor logCaptor;
-  private final String doppelgangerDetectedLog = "Validator doppelganger detected...";
-
-  private final Duration checkDelay = Duration.ofSeconds(2);
-  private final int maxEpochs = 2;
-  private final BLSPublicKey pubKey1 = dataStructureUtil.randomPublicKey();
-  private final BLSPublicKey pubKey2 = dataStructureUtil.randomPublicKey();
-  private final BLSPublicKey pubKey3 = dataStructureUtil.randomPublicKey();
-  private DoppelgangerDetector doppelgangerDetector;
+  private final DataStructureUtil data = new DataStructureUtil(spec);
+  private final StubTimeProvider time = StubTimeProvider.withTimeInSeconds(10);
+  private final StubAsyncRunner runner = new StubAsyncRunner(time);
+  private final Duration epochDuration =
+      Duration.ofMillis(
+          (long) spec.getGenesisSpecConfig().getSlotDurationMillis()
+              * spec.getGenesisSpecConfig().getSlotsPerEpoch());
+  private final ValidatorApiChannel api = mock(ValidatorApiChannel.class);
+  private final GenesisDataProvider genesis = mock(GenesisDataProvider.class);
+  private final OwnedValidators owned = new OwnedValidators();
+  private final SlashingRiskAction shutdown = mock(SlashingRiskAction.class);
+  private final Runnable refreshDuties = mock(Runnable.class);
+  private final Map<BLSPublicKey, Integer> indices = new HashMap<>();
+  private final Set<UInt64> active = new HashSet<>();
+  private final Set<UInt64> omitLiveness = new HashSet<>();
+  private final Validator first = newValidator();
+  private final Validator second = newValidator();
+  private final DoppelgangerDetector detector =
+      new DoppelgangerDetector(runner, api, spec, time, genesis, POLL_DELAY, 2);
+  private final LogCaptor log =
+      LogCaptor.forLoggerName(STATUS_LOG.getLogger().getName(), Level.INFO);
 
   @BeforeEach
-  public void setup() {
-    logCaptor = LogCaptor.forClass(DoppelgangerDetector.class);
-    when(genesisDataProvider.getGenesisTime()).thenReturn(SafeFuture.completedFuture(UInt64.ZERO));
-
-    when(validatorApiChannel.getValidatorIndices(Set.of(pubKey1)))
-        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(pubKey1, 1))));
-
-    when(validatorApiChannel.getValidatorIndices(Set.of(pubKey2)))
-        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(pubKey2, 2))));
-
-    when(validatorApiChannel.getValidatorIndices(Set.of(pubKey3)))
-        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(pubKey3, 3))));
-
-    when(validatorApiChannel.getValidatorIndices(Set.of(pubKey1, pubKey2, pubKey3)))
-        .thenReturn(
-            SafeFuture.completedFuture(Optional.of(Map.of(pubKey1, 1, pubKey2, 2, pubKey3, 3))));
-
-    doppelgangerDetector =
-        new DoppelgangerDetector(
-            statusLog,
-            asyncRunner,
-            validatorApiChannel,
-            spec,
-            timeProvider,
-            genesisDataProvider,
-            checkDelay,
-            maxEpochs);
+  void setUp() {
+    when(genesis.getGenesisData()).thenReturn(SafeFuture.completedFuture(GENESIS_DATA));
+    when(api.getValidatorIndices(any()))
+        .thenAnswer(
+            call -> {
+              final Set<BLSPublicKey> keys = call.getArgument(0);
+              return SafeFuture.completedFuture(
+                  Optional.of(
+                      indices.entrySet().stream()
+                          .filter(entry -> keys.contains(entry.getKey()))
+                          .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue))));
+            });
+    when(api.getValidatorsLiveness(any(), any()))
+        .thenAnswer(
+            call -> {
+              final List<UInt64> requested = call.getArgument(0);
+              return SafeFuture.completedFuture(
+                  Optional.of(
+                      requested.stream()
+                          .filter(index -> !omitLiveness.contains(index))
+                          .map(index -> new ValidatorLivenessAtEpoch(index, active.contains(index)))
+                          .toList()));
+            });
   }
 
   @AfterEach
-  public void tearDown() {
-    logCaptor.close();
+  void tearDown() {
+    log.close();
   }
 
   @Test
-  public void shouldNotDetectDoppelganger() {
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(
-                    List.of(
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(1), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(3), false)))));
+  void shouldClearIndexedKeysIndependentlyAndPickUpAnIndexFoundLater() {
+    owned.addValidator(first);
+    owned.addValidator(second);
+    indices.put(first.getPublicKey(), 1);
+    final OwnedValidators dutyKeys = owned.filteredView(detector::isCleared);
+    watch();
 
-    Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(90);
-    asyncRunner.executeQueuedActions();
-    Set<String> pubKeysStrings = toAbbreviatedKeys(pubKeys).collect(Collectors.toSet());
-    verify(statusLog).doppelgangerDetectionStart(pubKeysStrings);
-    verify(statusLog).doppelgangerCheck(UInt64.ZERO, pubKeysStrings);
-    verify(statusLog).doppelgangerDetectionEnd(pubKeysStrings, new HashMap<>());
-    assertThat(doppelgangerDetectorFuture).isCompletedWithValue(Map.ofEntries());
+    advance(POLL_DELAY);
+    assertThat(dutyKeys.getValidators()).isEmpty();
+    assertThat(detector.getPendingValidatorCount(owned)).isEqualTo(2);
+    log.assertWarnLog(
+        "Doppelganger detection: No loaded validators are cleared to start performing duties."
+            + " Still waiting for clearance: 2.");
+    log.assertInfoLog(
+        "Doppelganger detection: Waiting for the beacon node to report validator indices."
+            + " Affected keys (1):");
+    advance(epochDuration);
+    assertThat(dutyKeys.getValidators()).isEmpty();
+    advance(epochDuration);
+    assertThat(dutyKeys.getValidators()).containsExactly(first);
+    verify(refreshDuties).run();
+
+    indices.put(second.getPublicKey(), 2);
+    advance(POLL_DELAY);
+    assertThat(dutyKeys.getValidators()).containsExactly(first);
+    log.assertInfoLog(
+        "Doppelganger detection: Cleared to start performing duties: 1."
+            + " Still waiting for clearance: 1.");
+    verify(api).getValidatorIndices(Set.of(second.getPublicKey()));
+    advance(epochDuration);
+    assertThat(dutyKeys.getValidators()).containsExactly(first);
+    advance(epochDuration);
+    assertThat(dutyKeys.getValidators()).containsExactlyInAnyOrder(first, second);
+    assertThat(detector.getPendingValidatorCount(owned)).isZero();
+    verify(refreshDuties, times(2)).run();
+    log.assertInfoLog("Doppelganger detection: Validators cleared to start performing duties: 1.");
   }
 
   @Test
-  public void shouldDetectDoppelgangers() {
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(
-                    List.of(
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(1), true),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(3), true)))));
-    Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(2);
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(2);
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(200);
-    asyncRunner.executeQueuedActions();
-    Set<String> pubKeysStrings = toAbbreviatedKeys(pubKeys).collect(Collectors.toSet());
-    verify(statusLog).doppelgangerDetectionStart(pubKeysStrings);
-    verify(statusLog).doppelgangerCheck(UInt64.ZERO, pubKeysStrings);
-    logCaptor.assertFatalLog(doppelgangerDetectedLog);
-    Map<UInt64, BLSPublicKey> doppelgangers =
-        Map.ofEntries(Map.entry(UInt64.valueOf(1), pubKey1), Map.entry(UInt64.valueOf(3), pubKey3));
-    verify(statusLog)
-        .validatorsDoppelgangersDetected(
-            doppelgangers.entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().toString())));
-    assertThat(doppelgangerDetectorFuture).isCompletedWithValue(doppelgangers);
+  void shouldNotRequestLivenessForKeysWithoutAnIndexOrRepeatUnchangedStatusLogs() {
+    owned.addValidator(first);
+    final Cancellable watch = watch();
+    advance(POLL_DELAY);
+    advance(epochDuration);
+    advance(epochDuration);
+    assertThat(log.getWarnLogs()).hasSize(1);
+    assertThat(detector.isCleared(first)).isFalse();
+    verifyNoInteractions(api);
+
+    watch.cancel();
+    indices.put(first.getPublicKey(), 1);
+    advance(epochDuration);
+    verifyNoInteractions(api);
   }
 
   @Test
-  public void shouldNotDetectDoppelgangerSeparately() {
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(
-                    List.of(
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(1), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(3), false)))));
+  void shouldResetOnlyTheKeyMissingLivenessAndRequireItsOwnWindow() {
+    loadBoth();
+    omitLiveness.add(TWO);
+    watch();
+    advance(POLL_DELAY);
+    advance(epochDuration);
+    advance(epochDuration);
+    assertThat(detector.isCleared(first)).isTrue();
+    assertThat(detector.isCleared(second)).isFalse();
 
-    SafeFuture<Map<UInt64, BLSPublicKey>> firstDoppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(Set.of(pubKey1));
-    SafeFuture<Map<UInt64, BLSPublicKey>> secondDoppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(Set.of(pubKey2));
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(150);
-    asyncRunner.executeUntilDone();
-    verify(statusLog).doppelgangerDetectionStart(Set.of(pubKey1.toAbbreviatedString()));
-    verify(statusLog).doppelgangerDetectionStart(Set.of(pubKey2.toAbbreviatedString()));
-    verify(statusLog).doppelgangerCheck(UInt64.ZERO, Set.of(pubKey1.toAbbreviatedString()));
-    verify(statusLog).doppelgangerCheck(UInt64.ZERO, Set.of(pubKey2.toAbbreviatedString()));
-    verify(statusLog)
-        .doppelgangerDetectionEnd(Set.of(pubKey1.toAbbreviatedString()), new HashMap<>());
-    verify(statusLog)
-        .doppelgangerDetectionEnd(Set.of(pubKey2.toAbbreviatedString()), new HashMap<>());
-    assertThat(firstDoppelgangerDetectorFuture).isCompletedWithValue(Map.ofEntries());
-    assertThat(secondDoppelgangerDetectorFuture).isCompletedWithValue(Map.ofEntries());
+    omitLiveness.clear();
+    advance(POLL_DELAY);
+    advance(epochDuration);
+    assertThat(detector.isCleared(second)).isFalse();
+    advance(epochDuration);
+    assertThat(detector.isCleared(second)).isTrue();
+    verifyNoInteractions(shutdown);
   }
 
   @Test
-  public void shouldDetectedDoppelgangersSeparately() {
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(
-                    List.of(
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(1), true),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(3), true)))));
-    SafeFuture<Map<UInt64, BLSPublicKey>> firstDoppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(Set.of(pubKey1));
-    SafeFuture<Map<UInt64, BLSPublicKey>> secondDoppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(Set.of(pubKey3));
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(120);
-    asyncRunner.executeQueuedActions();
-    verify(statusLog).doppelgangerDetectionStart(Set.of(pubKey1.toAbbreviatedString()));
-    verify(statusLog).doppelgangerDetectionStart(Set.of(pubKey3.toAbbreviatedString()));
-    verify(statusLog).doppelgangerCheck(UInt64.ZERO, Set.of(pubKey1.toAbbreviatedString()));
-    verify(statusLog).doppelgangerCheck(UInt64.ZERO, Set.of(pubKey3.toAbbreviatedString()));
-    logCaptor.assertMessagesInOrder(Level.FATAL, doppelgangerDetectedLog, doppelgangerDetectedLog);
-    Map<UInt64, BLSPublicKey> firstlyDetectedDoppelgangers =
-        Map.ofEntries(Map.entry(UInt64.valueOf(1), pubKey1));
-    verify(statusLog)
-        .validatorsDoppelgangersDetected(
-            firstlyDetectedDoppelgangers.entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().toString())));
-    assertThat(firstDoppelgangerDetectorFuture).isCompletedWithValue(firstlyDetectedDoppelgangers);
-    Map<UInt64, BLSPublicKey> secondlyDetectedDoppelgangers =
-        Map.ofEntries(Map.entry(UInt64.valueOf(3), pubKey3));
-    verify(statusLog)
-        .validatorsDoppelgangersDetected(
-            secondlyDetectedDoppelgangers.entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().toString())));
-    assertThat(secondDoppelgangerDetectorFuture)
-        .isCompletedWithValue(secondlyDetectedDoppelgangers);
+  void shouldStartAFreshWindowAfterAnIndexChanges() {
+    owned.addValidator(first);
+    indices.put(first.getPublicKey(), 1);
+    watch();
+    advance(POLL_DELAY);
+    advance(epochDuration);
+    indices.put(first.getPublicKey(), 2);
+    advance(epochDuration);
+    advance(epochDuration);
+    assertThat(detector.isCleared(first)).isFalse();
+    advance(epochDuration);
+    assertThat(detector.isCleared(first)).isTrue();
   }
 
   @Test
-  public void shouldDetectDoppelgangerAndKeepCheckingUnavailableValidatorSeparately() {
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(
-                    List.of(
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(1), true),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(3), true)))));
-
-    final Exception validatorIndicesException = new Exception("Validator Indices Exception");
-    when(validatorApiChannel.getValidatorIndices(Set.of(pubKey3)))
-        .thenReturn(SafeFuture.failedFuture(validatorIndicesException));
-
-    SafeFuture<Map<UInt64, BLSPublicKey>> firstDoppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(Set.of(pubKey1));
-    SafeFuture<Map<UInt64, BLSPublicKey>> secondDoppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(Set.of(pubKey3));
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(50);
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBy(Duration.ofMinutes(50));
-    asyncRunner.executeQueuedActions();
-    verify(statusLog).doppelgangerDetectionStart(Set.of(pubKey1.toAbbreviatedString()));
-    verify(statusLog).doppelgangerDetectionStart(Set.of(pubKey3.toAbbreviatedString()));
-    logCaptor.assertMessagesInOrder(Level.FATAL, doppelgangerDetectedLog);
-    Map<UInt64, BLSPublicKey> firstlyDetectedDoppelgangers =
-        Map.ofEntries(Map.entry(UInt64.valueOf(1), pubKey1));
-    verify(statusLog)
-        .validatorsDoppelgangersDetected(
-            firstlyDetectedDoppelgangers.entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().toString())));
-    assertThat(firstDoppelgangerDetectorFuture).isCompletedWithValue(firstlyDetectedDoppelgangers);
-
-    verify(statusLog)
-        .doppelgangerDetectionUnavailable(eq(Set.of(pubKey3.toAbbreviatedString())), anyString());
-    assertThat(secondDoppelgangerDetectorFuture).isNotDone();
+  void shouldNotCountSkippedEpochsAsObservations() {
+    owned.addValidator(first);
+    indices.put(first.getPublicKey(), 1);
+    watch();
+    advance(POLL_DELAY);
+    advance(epochDuration.multipliedBy(4));
+    assertThat(detector.isCleared(first)).isFalse();
+    advance(epochDuration);
+    advance(epochDuration);
+    assertThat(detector.isCleared(first)).isTrue();
   }
 
   @Test
-  public void shouldKeepCheckingWhenGenesisDataIsUnavailablePastFormerTimeout() {
-    when(genesisDataProvider.getGenesisTime())
-        .thenReturn(SafeFuture.failedFuture(new Exception("Genesis Time Exception")));
-    Set<BLSPublicKey> pubKeys =
-        Set.of(dataStructureUtil.randomPublicKey(), dataStructureUtil.randomPublicKey());
-    SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBy(Duration.ofMinutes(25));
-    asyncRunner.executeQueuedActions();
-    verify(statusLog)
-        .doppelgangerDetectionStart(toAbbreviatedKeys(pubKeys).collect(Collectors.toSet()));
-    verify(statusLog)
-        .doppelgangerDetectionUnavailable(
-            eq(toAbbreviatedKeys(pubKeys).collect(Collectors.toSet())), anyString());
-    assertThat(doppelgangerDetectorFuture).isNotDone();
+  void shouldContinueWatchingAcrossAnOutageWithoutAdmittingTheKey() {
+    owned.addValidator(first);
+    indices.put(first.getPublicKey(), 1);
+    watch();
+    advance(POLL_DELAY);
+    omitLiveness.add(UInt64.ONE);
+    advance(epochDuration);
+    advance(epochDuration.multipliedBy(10));
+    assertThat(detector.isCleared(first)).isFalse();
+    log.assertWarnLog(
+        "Doppelganger detection: Beacon node data is unavailable for loaded validators."
+            + " Keys still being checked cannot perform duties.");
+    assertThat(log.getWarnLogs()).hasSize(2);
+
+    omitLiveness.clear();
+    advance(POLL_DELAY);
+    advance(epochDuration);
+    assertThat(detector.isCleared(first)).isFalse();
+    advance(epochDuration);
+    assertThat(detector.isCleared(first)).isTrue();
+    log.assertInfoLog("Doppelganger detection: Beacon node data is available again");
   }
 
   @Test
-  public void shouldCheckCurrentEpochBeforeCompletingAfterBeaconNodeRecovery() {
-    final AtomicBoolean beaconNodeAvailable = new AtomicBoolean(false);
-    when(genesisDataProvider.getGenesisTime())
-        .thenAnswer(
-            __ ->
-                beaconNodeAvailable.get()
-                    ? SafeFuture.completedFuture(UInt64.ZERO)
-                    : SafeFuture.failedFuture(new Exception("Genesis Time Exception")));
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(List.of(new ValidatorLivenessAtEpoch(UInt64.valueOf(1), false)))))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(List.of(new ValidatorLivenessAtEpoch(UInt64.valueOf(1), true)))));
-    final Set<BLSPublicKey> pubKeys = Set.of(pubKey1);
-    final SafeFuture<Map<UInt64, BLSPublicKey>> detection =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
+  void shouldUseShutdownActionForRecentActivityOnAConfiguredKey() {
+    loadBoth();
+    active.add(TWO);
+    omitLiveness.add(UInt64.ONE);
+    watch();
+    advance(POLL_DELAY);
 
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(
-        (long) spec.getGenesisSpecConfig().getSlotsPerEpoch()
-            * spec.getGenesisSpecConfig().getSecondsPerSlot()
-            * maxEpochs);
-    beaconNodeAvailable.set(true);
-    asyncRunner.executeQueuedActions();
-
-    final UInt64 currentEpoch =
-        spec.computeEpochAtSlot(spec.getCurrentSlot(timeProvider.getTimeInSeconds(), UInt64.ZERO));
-    verify(validatorApiChannel)
-        .getValidatorsLiveness(List.of(UInt64.ONE), currentEpoch.minus(UInt64.ONE));
-    verify(validatorApiChannel).getValidatorsLiveness(List.of(UInt64.ONE), currentEpoch);
-    assertThat(detection).isCompletedWithValue(Map.of(UInt64.ONE, pubKey1));
+    verify(shutdown).perform(List.of(second.getPublicKey()));
+    assertThat(detector.isCleared(second)).isFalse();
+    assertThat(detector.getPendingValidatorCount(owned)).isEqualTo(1);
+    advance(epochDuration);
+    verify(shutdown).perform(List.of(second.getPublicKey()));
   }
 
   @Test
-  public void shouldKeepCheckingWhenValidatorIndicesAreUnavailablePastFormerTimeout() {
-    when(validatorApiChannel.getValidatorIndices(any()))
+  void shouldDetectPreviousEpochActivityEvenIfCurrentEpochLivenessIsUnavailable() {
+    owned.addValidator(first);
+    indices.put(first.getPublicKey(), 1);
+    time.advanceTimeBy(epochDuration);
+    when(api.getValidatorsLiveness(List.of(UInt64.ONE), UInt64.ONE))
         .thenReturn(SafeFuture.completedFuture(Optional.empty()));
-    Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBy(Duration.ofMinutes(25));
-    asyncRunner.executeQueuedActions();
-    Set<String> pubKeysStrings = toAbbreviatedKeys(pubKeys).collect(Collectors.toSet());
-    verify(statusLog).doppelgangerDetectionStart(pubKeysStrings);
-    verify(statusLog).doppelgangerCheck(UInt64.ZERO, pubKeysStrings);
-    verify(statusLog).doppelgangerDetectionUnavailable(eq(pubKeysStrings), anyString());
-    assertThat(doppelgangerDetectorFuture).isNotDone();
-  }
-
-  @Test
-  public void shouldKeepCheckingWhenValidatorIndicesRequestTimesOut() {
-    when(validatorApiChannel.getValidatorIndices(any())).thenReturn(new SafeFuture<>());
-    final Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    final SafeFuture<Map<UInt64, BLSPublicKey>> detection =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(4);
-    asyncRunner.executeQueuedActions();
-
-    verify(statusLog)
-        .doppelgangerDetectionUnavailable(
-            toAbbreviatedKeys(pubKeys).collect(Collectors.toSet()),
-            "Unable to get validator indices: Request timeout");
-    assertThat(detection).isNotDone();
-  }
-
-  @Test
-  public void shouldKeepCheckingWhenValidatorsLivenessIsUnavailablePastFormerTimeout() {
-    final Exception validatorLivenessException = new Exception("Validator Liveness Exception");
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(SafeFuture.failedFuture(validatorLivenessException));
-    Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBy(Duration.ofMinutes(25));
-    asyncRunner.executeQueuedActions();
-    Set<String> pubKeysStrings = toAbbreviatedKeys(pubKeys).collect(Collectors.toSet());
-    verify(statusLog).doppelgangerDetectionStart(pubKeysStrings);
-    verify(statusLog).doppelgangerCheck(UInt64.ZERO, pubKeysStrings);
-    verify(statusLog).doppelgangerDetectionUnavailable(eq(pubKeysStrings), anyString());
-    assertThat(doppelgangerDetectorFuture).isNotDone();
-  }
-
-  @Test
-  public void shouldKeepCheckingWhenValidatorsLivenessResponseIsIncompletePastFormerTimeout() {
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(SafeFuture.completedFuture(Optional.of(new ArrayList<>())));
-    final Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    final SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBy(Duration.ofMinutes(25));
-    asyncRunner.executeQueuedActions();
-
-    assertThat(doppelgangerDetectorFuture).isNotDone();
-  }
-
-  @Test
-  public void shouldRestartObservationWindowWhenValidatorsLivenessBecomesAvailableAgain() {
-    final AtomicBoolean beaconNodeAvailable = new AtomicBoolean(true);
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenAnswer(
-            __ ->
-                beaconNodeAvailable.get()
-                    ? SafeFuture.completedFuture(
-                        Optional.of(
-                            List.of(
-                                new ValidatorLivenessAtEpoch(UInt64.valueOf(1), false),
-                                new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                                new ValidatorLivenessAtEpoch(UInt64.valueOf(3), false))))
-                    : SafeFuture.failedFuture(new Exception("Validator Liveness Exception")));
-    final Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    final SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-    final long secondsPerEpoch =
-        (long) spec.getGenesisSpecConfig().getSlotsPerEpoch()
-            * spec.getGenesisSpecConfig().getSecondsPerSlot();
-
-    asyncRunner.executeQueuedActions();
-    beaconNodeAvailable.set(false);
-    timeProvider.advanceTimeBySeconds(secondsPerEpoch * maxEpochs);
-    asyncRunner.executeQueuedActions();
-    assertThat(doppelgangerDetectorFuture).isNotDone();
-
-    beaconNodeAvailable.set(true);
-    timeProvider.advanceTimeBySeconds(2);
-    asyncRunner.executeQueuedActions();
-    verify(statusLog)
-        .doppelgangerDetectionResumed(toAbbreviatedKeys(pubKeys).collect(Collectors.toSet()));
-    assertThat(doppelgangerDetectorFuture).isNotDone();
-
-    timeProvider.advanceTimeBySeconds(secondsPerEpoch * maxEpochs);
-    asyncRunner.executeQueuedActions();
-    assertThat(doppelgangerDetectorFuture).isCompletedWithValue(Map.ofEntries());
-  }
-
-  @Test
-  public void shouldStartObservationWindowWhenLivenessFirstBecomesAvailable() {
-    final AtomicBoolean beaconNodeAvailable = new AtomicBoolean(false);
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenAnswer(
-            __ ->
-                beaconNodeAvailable.get()
-                    ? SafeFuture.completedFuture(
-                        Optional.of(List.of(new ValidatorLivenessAtEpoch(UInt64.ONE, false))))
-                    : SafeFuture.failedFuture(new Exception("Validator Liveness Exception")));
-    final long secondsPerEpoch =
-        (long) spec.getGenesisSpecConfig().getSlotsPerEpoch()
-            * spec.getGenesisSpecConfig().getSecondsPerSlot();
-    timeProvider.advanceTimeBySeconds(secondsPerEpoch * 10);
-    final SafeFuture<Map<UInt64, BLSPublicKey>> detection =
-        doppelgangerDetector.performDoppelgangerDetection(Set.of(pubKey1));
-
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(secondsPerEpoch * (maxEpochs + 1));
-    asyncRunner.executeQueuedActions();
-    assertThat(detection).isNotDone();
-
-    beaconNodeAvailable.set(true);
-    timeProvider.advanceTimeBy(checkDelay);
-    asyncRunner.executeQueuedActions();
-    assertThat(detection).isNotDone();
-
-    timeProvider.advanceTimeBySeconds(secondsPerEpoch * maxEpochs);
-    asyncRunner.executeQueuedActions();
-    assertThat(detection).isCompletedWithValue(Map.of());
-  }
-
-  @Test
-  public void shouldContinueSameDetectionCycleAcrossRepeatedBeaconNodeOutages() {
-    final AtomicBoolean beaconNodeAvailable = new AtomicBoolean(true);
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenAnswer(
-            __ ->
-                beaconNodeAvailable.get()
-                    ? SafeFuture.completedFuture(
-                        Optional.of(
-                            List.of(
-                                new ValidatorLivenessAtEpoch(UInt64.valueOf(1), false),
-                                new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                                new ValidatorLivenessAtEpoch(UInt64.valueOf(3), false))))
-                    : SafeFuture.failedFuture(new Exception("Validator Liveness Exception")));
-    final Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    final Set<String> abbreviatedPubKeys = toAbbreviatedKeys(pubKeys).collect(Collectors.toSet());
-    final SafeFuture<Map<UInt64, BLSPublicKey>> detection =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-
-    asyncRunner.executeQueuedActions();
-    beaconNodeAvailable.set(false);
-    timeProvider.advanceTimeBySeconds(2);
-    asyncRunner.executeQueuedActions();
-
-    beaconNodeAvailable.set(true);
-    timeProvider.advanceTimeBySeconds(2);
-    asyncRunner.executeQueuedActions();
-
-    beaconNodeAvailable.set(false);
-    timeProvider.advanceTimeBySeconds(2);
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(20);
-    asyncRunner.executeQueuedActions();
-
-    verify(statusLog).doppelgangerDetectionStart(abbreviatedPubKeys);
-    verify(statusLog, times(2))
-        .doppelgangerDetectionUnavailable(eq(abbreviatedPubKeys), anyString());
-    verify(statusLog).doppelgangerDetectionResumed(abbreviatedPubKeys);
-    assertThat(detection).isNotDone();
-  }
-
-  @Test
-  public void shouldReportLivenessTimeoutAfterSlowGenesisResponse() {
-    final Duration requestTimeout = Duration.ofMillis(500);
-    final SafeFuture<UInt64> pendingGenesisTime = new SafeFuture<>();
-    final SafeFuture<Optional<List<ValidatorLivenessAtEpoch>>> pendingLiveness = new SafeFuture<>();
-    when(genesisDataProvider.getGenesisTime()).thenReturn(pendingGenesisTime);
-    when(validatorApiChannel.getValidatorsLiveness(any(), any())).thenReturn(pendingLiveness);
-    doppelgangerDetector =
-        new DoppelgangerDetector(
-            statusLog,
-            asyncRunner,
-            validatorApiChannel,
-            spec,
-            timeProvider,
-            genesisDataProvider,
-            requestTimeout,
-            maxEpochs);
-    final Set<BLSPublicKey> pubKeys = Set.of(pubKey1);
-    final Set<String> abbreviatedPubKeys = toAbbreviatedKeys(pubKeys).collect(Collectors.toSet());
-    final SafeFuture<Map<UInt64, BLSPublicKey>> detection =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeByMillis(100);
-    pendingGenesisTime.complete(UInt64.ZERO);
-    timeProvider.advanceTimeBy(requestTimeout);
-    asyncRunner.executeDueActionsRepeatedly();
-
-    verify(statusLog)
-        .doppelgangerDetectionUnavailable(
-            abbreviatedPubKeys, "Unable to get validator liveness: Request timeout");
-    assertThat(detection).isNotDone();
-  }
-
-  @Test
-  public void shouldNotCompleteBasedOnlyOnElapsedTime() {
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
+    when(api.getValidatorsLiveness(List.of(UInt64.ONE), UInt64.ZERO))
         .thenReturn(
             SafeFuture.completedFuture(
-                Optional.of(
-                    List.of(
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(1), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(3), false)))));
-    doppelgangerDetector =
-        new DoppelgangerDetector(
-            statusLog,
-            asyncRunner,
-            validatorApiChannel,
-            spec,
-            timeProvider,
-            genesisDataProvider,
-            checkDelay,
-            Integer.MAX_VALUE);
-    final Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    final SafeFuture<Map<UInt64, BLSPublicKey>> detection =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
+                Optional.of(List.of(new ValidatorLivenessAtEpoch(UInt64.ONE, true)))));
+    watch();
 
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(4);
-    asyncRunner.executeQueuedActions();
+    advance(POLL_DELAY);
 
-    assertThat(detection).isNotDone();
+    verify(shutdown).perform(List.of(first.getPublicKey()));
+    assertThat(detector.isCleared(first)).isFalse();
   }
 
   @Test
-  public void shouldCompleteWhenValidatorIndicesResponseIsEmpty() {
-    final Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    when(validatorApiChannel.getValidatorIndices(pubKeys))
-        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of())));
-    doppelgangerDetector =
-        new DoppelgangerDetector(
-            statusLog,
-            asyncRunner,
-            validatorApiChannel,
-            spec,
-            timeProvider,
-            genesisDataProvider,
-            checkDelay,
-            0);
-    final SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
+  void shouldUseAlertForAPendingImportAndNotStopOtherValidators() {
+    final SlashingRiskAction alert = mock(SlashingRiskAction.class);
+    owned.addValidator(first);
+    indices.put(first.getPublicKey(), 1);
+    indices.put(second.getPublicKey(), 2);
+    watch();
+    detector.addImportedValidator(
+        second.getPublicKey(),
+        alert,
+        false,
+        () -> {
+          owned.addValidator(second);
+          advance(POLL_DELAY);
+          verify(api, never())
+              .getValidatorIndices(Set.of(first.getPublicKey(), second.getPublicKey()));
+          return Optional.of(second);
+        });
+    active.add(TWO);
 
-    asyncRunner.executeQueuedActions();
-
-    final Set<String> pubKeysStrings = toAbbreviatedKeys(pubKeys).collect(Collectors.toSet());
-    verify(statusLog).doppelgangerDetectionEnd(pubKeysStrings, Map.of());
-    assertThat(doppelgangerDetectorFuture).isCompletedWithValue(Map.of());
+    advance(POLL_DELAY);
+    verify(alert).perform(List.of(second.getPublicKey()));
+    verifyNoInteractions(shutdown);
+    advance(epochDuration);
+    advance(epochDuration);
+    assertThat(detector.isCleared(first)).isTrue();
+    assertThat(detector.isCleared(second)).isFalse();
   }
 
   @Test
-  public void shouldSkipKeysWithoutIndex() {
-    Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    when(validatorApiChannel.getValidatorIndices(pubKeys))
-        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(pubKey1, 1, pubKey2, 2))));
-    when(validatorApiChannel.getValidatorIndices(Set.of(pubKey2, pubKey3)))
-        .thenReturn(SafeFuture.completedFuture(Optional.of(Map.of(pubKey2, 2))));
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(
-                    List.of(
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(1), true),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false)))));
-    SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-    asyncRunner.executeQueuedActions();
-    timeProvider.advanceTimeBySeconds(120);
-    asyncRunner.executeQueuedActions();
-    Set<String> pubKeysStrings = toAbbreviatedKeys(pubKeys).collect(Collectors.toSet());
-    verify(statusLog).doppelgangerDetectionStart(pubKeysStrings);
-    verify(statusLog).doppelgangerCheck(UInt64.ZERO, pubKeysStrings);
-    final String noIndex =
-        String.format(
-            "Skipping doppelganger check for public keys %s. No associated indices found. Public keys are inactive",
-            pubKey3.toAbbreviatedString());
-    logCaptor.assertInfoLog(noIndex);
-    logCaptor.assertFatalLog(doppelgangerDetectedLog);
-    Map<UInt64, BLSPublicKey> doppelgangers = Map.ofEntries(Map.entry(UInt64.valueOf(1), pubKey1));
-    verify(statusLog)
-        .validatorsDoppelgangersDetected(
-            doppelgangers.entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().toString())));
-    assertThat(doppelgangerDetectorFuture).isCompletedWithValue(doppelgangers);
+  void shouldAlertForImportedDuplicatesBeforeShuttingDownForConfiguredDuplicates() {
+    final SlashingRiskAction importAlert = mock(SlashingRiskAction.class);
+    owned.addValidator(first);
+    indices.put(first.getPublicKey(), 1);
+    indices.put(second.getPublicKey(), 2);
+    // With unordered HashMap dispatch, the shutdown action's bucket would be visited first.
+    detector.addImportedValidator(
+        second.getPublicKey(),
+        new ActionWithFixedHashCode(importAlert, 1),
+        false,
+        () -> {
+          owned.addValidator(second);
+          return Optional.of(second);
+        });
+    active.addAll(Set.of(UInt64.ONE, TWO));
+    detector.watchLoadedValidators(
+        owned, indices::containsKey, new ActionWithFixedHashCode(shutdown, 0), refreshDuties);
+
+    advance(POLL_DELAY);
+
+    final InOrder actions = inOrder(importAlert, shutdown);
+    actions.verify(importAlert).perform(List.of(second.getPublicKey()));
+    actions.verify(shutdown).perform(List.of(first.getPublicKey()));
+    assertThat(detector.getPendingValidatorCount(owned)).isZero();
+    assertThat(detector.isCleared(first)).isFalse();
+    assertThat(detector.isCleared(second)).isFalse();
   }
 
   @Test
-  public void shouldNotStartDoppelgangerDetectionWhenEmptyKeySet() {
-    SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(new HashSet<>());
-    logCaptor.assertInfoLog("Skipping doppelganger detection: No public keys provided to check");
-    assertThat(doppelgangerDetectorFuture).isCompletedWithValue(Map.ofEntries());
+  void shouldNotApplyAnInFlightResultToAReplacementRegistration() {
+    owned.addValidator(first);
+    indices.put(first.getPublicKey(), 1);
+    final SafeFuture<Optional<List<ValidatorLivenessAtEpoch>>> response = new SafeFuture<>();
+    when(api.getValidatorsLiveness(List.of(UInt64.ONE), UInt64.ZERO)).thenReturn(response);
+    watch();
+    advance(POLL_DELAY);
+    owned.removeValidator(first.getPublicKey());
+    final Validator replacement =
+        new Validator(first.getPublicKey(), mock(Signer.class), Optional::empty);
+    owned.addValidator(replacement);
+    response.complete(Optional.of(List.of(new ValidatorLivenessAtEpoch(UInt64.ONE, true))));
+
+    verifyNoInteractions(shutdown);
+    assertThat(detector.isCleared(replacement)).isFalse();
+    assertThat(detector.getPendingValidatorCount(owned)).isEqualTo(1);
   }
 
   @Test
-  public void shouldNotCheckPreviousEpochAtFirstRunAtEpochZero() {
-    when(genesisDataProvider.getGenesisTime())
-        .thenReturn(SafeFuture.completedFuture(timeProvider.getTimeInSeconds()));
-    UInt64 currentSlot = spec.getCurrentSlot(timeProvider.getTimeInSeconds(), UInt64.ZERO);
-    UInt64 currentEpoch = spec.computeEpochAtSlot(currentSlot);
-    doppelgangerDetector =
-        new DoppelgangerDetector(
-            statusLog,
-            asyncRunner,
-            validatorApiChannel,
-            spec,
-            timeProvider,
-            genesisDataProvider,
-            checkDelay,
-            0);
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(
-                    List.of(
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(1), true),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(3), true)))));
-    Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-    asyncRunner.executeQueuedActions();
-    Set<String> pubKeysStrings = toAbbreviatedKeys(pubKeys).collect(Collectors.toSet());
-    verify(statusLog).doppelgangerDetectionStart(pubKeysStrings);
-    verify(statusLog, times(1)).doppelgangerCheck(currentEpoch, pubKeysStrings);
-    logCaptor.assertFatalLog(doppelgangerDetectedLog);
-    Map<UInt64, BLSPublicKey> doppelgangers =
-        Map.ofEntries(Map.entry(UInt64.valueOf(1), pubKey1), Map.entry(UInt64.valueOf(3), pubKey3));
-    verify(statusLog)
-        .validatorsDoppelgangersDetected(
-            doppelgangers.entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().toString())));
-    assertThat(doppelgangerDetectorFuture).isCompletedWithValue(doppelgangers);
+  void shouldIgnoreAnInFlightResultAfterTheWatcherIsCancelled() {
+    owned.addValidator(first);
+    indices.put(first.getPublicKey(), 1);
+    final SafeFuture<Optional<List<ValidatorLivenessAtEpoch>>> response = new SafeFuture<>();
+    when(api.getValidatorsLiveness(List.of(UInt64.ONE), UInt64.ZERO)).thenReturn(response);
+    final Cancellable watcher = watch();
+    advance(POLL_DELAY);
+
+    watcher.cancel();
+    response.complete(Optional.of(List.of(new ValidatorLivenessAtEpoch(UInt64.ONE, true))));
+
+    verifyNoInteractions(shutdown, refreshDuties);
+    assertThat(detector.isCleared(first)).isFalse();
   }
 
   @Test
-  public void shouldCheckPreviousAndCurrentEpochAtFirstRun() {
-    when(genesisDataProvider.getGenesisTime())
-        .thenReturn(SafeFuture.completedFuture(UInt64.valueOf(0)));
-    timeProvider.advanceTimeBy(Duration.of(20, ChronoUnit.MINUTES));
-    UInt64 currentSlot = spec.getCurrentSlot(timeProvider.getTimeInSeconds(), UInt64.ZERO);
-    UInt64 currentEpoch = spec.computeEpochAtSlot(currentSlot);
-    doppelgangerDetector =
-        new DoppelgangerDetector(
-            statusLog,
-            asyncRunner,
-            validatorApiChannel,
-            spec,
-            timeProvider,
-            genesisDataProvider,
-            checkDelay,
-            0);
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(
-                    List.of(
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(1), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(3), false)))));
-    when(validatorApiChannel.getValidatorsLiveness(any(), any()))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(
-                    List.of(
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(1), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(3), false)))))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(
-                    List.of(
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(1), true),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(2), false),
-                        new ValidatorLivenessAtEpoch(UInt64.valueOf(3), true)))));
-    Set<BLSPublicKey> pubKeys = Set.of(pubKey1, pubKey2, pubKey3);
-    SafeFuture<Map<UInt64, BLSPublicKey>> doppelgangerDetectorFuture =
-        doppelgangerDetector.performDoppelgangerDetection(pubKeys);
-    asyncRunner.executeQueuedActions();
-    Set<String> pubKeysStrings = toAbbreviatedKeys(pubKeys).collect(Collectors.toSet());
-    verify(statusLog).doppelgangerDetectionStart(pubKeysStrings);
-    verify(statusLog, times(1)).doppelgangerCheck(currentEpoch.minus(1), pubKeysStrings);
-    verify(statusLog, times(1)).doppelgangerCheck(currentEpoch, pubKeysStrings);
-    logCaptor.assertFatalLog(doppelgangerDetectedLog);
-    Map<UInt64, BLSPublicKey> doppelgangers =
-        Map.ofEntries(Map.entry(UInt64.valueOf(1), pubKey1), Map.entry(UInt64.valueOf(3), pubKey3));
-    verify(statusLog)
-        .validatorsDoppelgangersDetected(
-            doppelgangers.entrySet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().toString())));
-    assertThat(doppelgangerDetectorFuture).isCompletedWithValue(doppelgangers);
+  void shouldKeepImportOutOfRegistryUntilTheCheckCanReturnAnOutcome() {
+    indices.put(first.getPublicKey(), 1);
+    final SafeFuture<DetectionResult> result =
+        detector.checkKeyManagerImport(Set.of(first.getPublicKey(), second.getPublicKey()));
+    advance(POLL_DELAY);
+    advance(epochDuration);
+    assertThat(result).isNotDone();
+    advance(epochDuration);
+    assertThat(result)
+        .isCompletedWithValue(new DetectionResult(Set.of(first.getPublicKey()), Set.of()));
+    log.assertWarnLog(
+        "Doppelganger detection: These imported keys cannot perform duties yet."
+            + " Checks will continue in the background");
+    assertThat(owned.getValidators()).isEmpty();
   }
 
   @Test
-  public void
-      shouldRecheckPreviousAndCurrentEpochOnNextAttemptAfterInitialPreviousEpochCheckFails() {
-    timeProvider.advanceTimeBy(Duration.of(20, ChronoUnit.MINUTES));
-    final UInt64 currentEpoch =
-        spec.computeEpochAtSlot(spec.getCurrentSlot(timeProvider.getTimeInSeconds(), UInt64.ZERO));
-    when(validatorApiChannel.getValidatorsLiveness(any(), eq(currentEpoch.minus(UInt64.ONE))))
-        .thenReturn(SafeFuture.failedFuture(new Exception("Previous epoch unavailable")))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(List.of(new ValidatorLivenessAtEpoch(UInt64.ONE, false)))));
-    when(validatorApiChannel.getValidatorsLiveness(any(), eq(currentEpoch)))
-        .thenReturn(
-            SafeFuture.completedFuture(
-                Optional.of(List.of(new ValidatorLivenessAtEpoch(UInt64.ONE, false)))));
-    final SafeFuture<Map<UInt64, BLSPublicKey>> detection =
-        doppelgangerDetector.performDoppelgangerDetection(Set.of(pubKey1));
-
-    asyncRunner.executeQueuedActions();
-    assertThat(detection).isNotDone();
-
-    timeProvider.advanceTimeBy(checkDelay);
-    asyncRunner.executeQueuedActions();
-
-    verify(validatorApiChannel, times(2))
-        .getValidatorsLiveness(List.of(UInt64.ONE), currentEpoch.minus(UInt64.ONE));
-    verify(validatorApiChannel).getValidatorsLiveness(List.of(UInt64.ONE), currentEpoch);
-    assertThat(detection).isNotDone();
+  void shouldReturnDetectedImportsWithoutWaitingWhenAllHaveRecentActivity() {
+    indices.put(first.getPublicKey(), 1);
+    active.add(UInt64.ONE);
+    final SafeFuture<DetectionResult> result =
+        detector.checkKeyManagerImport(Set.of(first.getPublicKey()));
+    advance(POLL_DELAY);
+    assertThat(result)
+        .isCompletedWithValue(new DetectionResult(Set.of(), Set.of(first.getPublicKey())));
   }
 
-  private Stream<String> toAbbreviatedKeys(final Set<BLSPublicKey> pubKeys) {
-    return pubKeys.stream().map(BLSPublicKey::toAbbreviatedString);
+  @Test
+  void shouldNotReleaseAnImportDuringAProlongedBeaconNodeOutage() {
+    indices.put(first.getPublicKey(), 1);
+    final SafeFuture<GenesisData> pendingGenesis = new SafeFuture<>();
+    when(genesis.getGenesisData()).thenReturn(pendingGenesis);
+    final SafeFuture<DetectionResult> result =
+        detector.checkKeyManagerImport(Set.of(first.getPublicKey()));
+    advance(POLL_DELAY);
+    advance(POLL_DELAY);
+    advance(epochDuration.multipliedBy(10));
+    assertThat(result).isNotDone();
+    assertThat(pendingGenesis).isNotDone();
+    assertThat(pendingGenesis.getNumberOfDependents()).isZero();
+    verifyNoInteractions(api);
+    log.assertWarnLog("Waiting for beacon node genesis data");
+
+    pendingGenesis.complete(GENESIS_DATA);
+    advance(POLL_DELAY);
+    advance(epochDuration);
+    assertThat(result).isNotDone();
+    advance(epochDuration);
+    assertThat(result)
+        .isCompletedWithValue(new DetectionResult(Set.of(first.getPublicKey()), Set.of()));
+  }
+
+  private void loadBoth() {
+    owned.addValidator(first);
+    owned.addValidator(second);
+    indices.put(first.getPublicKey(), 1);
+    indices.put(second.getPublicKey(), 2);
+  }
+
+  private Cancellable watch() {
+    return detector.watchLoadedValidators(owned, indices::containsKey, shutdown, refreshDuties);
+  }
+
+  private Validator newValidator() {
+    return new Validator(data.randomPublicKey(), mock(Signer.class), Optional::empty);
+  }
+
+  private void advance(final Duration elapsed) {
+    time.advanceTimeBy(elapsed);
+    runner.executeDueActionsRepeatedly();
+  }
+
+  private record ActionWithFixedHashCode(SlashingRiskAction action, int fixedHashCode)
+      implements SlashingRiskAction {
+    @Override
+    public int hashCode() {
+      return fixedHashCode;
+    }
+
+    @Override
+    public void perform(final List<BLSPublicKey> publicKeys) {
+      action.perform(publicKeys);
+    }
   }
 }

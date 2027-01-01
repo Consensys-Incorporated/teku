@@ -100,18 +100,19 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
     currentEpoch.set(epoch);
     final UInt64 firstSlotOfEpoch = spec.computeStartSlotAtEpoch(epoch);
     if (slot.equals(firstSlotOfEpoch.plus(1))) {
-      updateValidatorStatuses(false);
+      updateValidatorStatuses(false, false);
     }
   }
 
   @Override
   public void onPossibleMissedEvents() {
-    updateValidatorStatuses(true);
+    updateValidatorStatuses(true, true);
   }
 
   @Override
   public void onValidatorsAdded() {
-    updateValidatorStatuses(false);
+    // Duty eligibility can change even when the beacon node's validator statuses have not.
+    updateValidatorStatuses(false, true);
   }
 
   @Override
@@ -152,7 +153,8 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
         this::initValidatorStatuses, INITIAL_STATUS_CHECK_RETRY_PERIOD);
   }
 
-  public void updateValidatorStatuses(final boolean possibleMissingEvents) {
+  private void updateValidatorStatuses(
+      final boolean possibleMissingEvents, final boolean notifyIfUnchanged) {
     if (!startupComplete.get() || validators.hasNoValidators()) {
       return;
     }
@@ -184,9 +186,9 @@ public class OwnedValidatorStatusProvider implements ValidatorStatusProvider {
               .filter(key -> !latestValidatorStatuses.get().containsKey(key))
               .collect(Collectors.toSet());
       if (keysToUpdate.isEmpty()) {
-        if (possibleMissingEvents) {
+        if (notifyIfUnchanged) {
           validatorStatusSubscribers.forEach(
-              s -> s.onValidatorStatuses(latestValidatorStatuses.get(), true));
+              s -> s.onValidatorStatuses(latestValidatorStatuses.get(), possibleMissingEvents));
         }
         lookupInProgress.set(false);
         return;

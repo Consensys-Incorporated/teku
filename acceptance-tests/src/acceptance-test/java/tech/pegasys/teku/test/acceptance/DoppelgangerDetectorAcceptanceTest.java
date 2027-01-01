@@ -104,10 +104,12 @@ public class DoppelgangerDetectorAcceptanceTest extends AcceptanceTestBase {
                     + validatorKeystores.getPublicKeys().get(1).toAbbreviatedString())));
 
     // Perform doppelganger check for the valid imported validator only
-    firstValidatorClient.waitForLogMessageEndingWith(
-        "Starting doppelganger detection for public keys: "
-            + validatorKeystores.getPublicKeys().getFirst().toAbbreviatedString());
-    firstValidatorClient.waitForLogMessageContaining("No validators doppelganger detected");
+    firstValidatorClient.waitForLogMessageContaining(
+        "Doppelganger detection: Starting Key Manager import checks. Keys to check: 1.");
+    firstValidatorClient.waitForLogMessageContaining(
+        "Doppelganger detection: Initial Key Manager import check finished."
+            + " Cleared to start performing duties: 1. Still waiting for clearance: 0."
+            + " Recent validator activity detected: 0.");
 
     final TekuValidatorNode secondValidatorClient =
         createValidatorNode(
@@ -128,11 +130,9 @@ public class DoppelgangerDetectorAcceptanceTest extends AcceptanceTestBase {
 
     secondApi.addLocalValidatorsAndExpect(validatorKeystores, "imported");
 
-    secondValidatorClient.waitForLogMessageContaining("Validator doppelganger detected...");
-    secondValidatorClient.waitForLogMessageContaining("Doppelganger detection check finished");
-    secondValidatorClient.waitForLogMessageContaining("Detected 1 validators doppelganger");
     secondValidatorClient.waitForLogMessageContaining(
-        "Detected 1 active validators doppelganger. The following keys have been ignored");
+        "Doppelganger detection: Detected recent validator activity for Key Manager keys");
+    secondValidatorClient.waitForLogMessageContaining("This alert does not trigger a shutdown.");
 
     firstValidatorClient.stop();
     secondValidatorClient.stop();
@@ -175,12 +175,9 @@ public class DoppelgangerDetectorAcceptanceTest extends AcceptanceTestBase {
 
     secondNode.start();
 
-    secondNode.waitForLogMessageContaining("Validator doppelganger detected...");
-    secondNode.waitForLogMessageContaining("Detected 2 validators doppelganger");
     secondNode.waitForLogMessageContaining(
-        "Doppelganger detection check finished. Stopping doppelganger detection");
-    secondNode.waitForLogMessageContaining("Detected 2 validators doppelganger");
-    secondNode.waitForLogMessageContaining("Shutting down...");
+        "Doppelganger detection: Detected recent validator activity for configured keys");
+    secondNode.waitForLogMessageContaining("Shutting down Teku to prevent duplicate signing.");
 
     secondNode.stop();
     eth1Node.stop();
@@ -223,15 +220,15 @@ public class DoppelgangerDetectorAcceptanceTest extends AcceptanceTestBase {
     validatorClient.start();
 
     validatorClient.waitForLogMessageContaining(
-        "Duties for these public keys remain disabled while Teku retries");
+        "Doppelganger detection: No loaded validators are cleared to start performing duties.");
+    validatorClient.waitForLogMessageContaining(
+        "Doppelganger detection: Waiting for the beacon node to report validator indices.");
     assertThat(validatorClient.getFilteredOutputContaining("Published attestation")).isEmpty();
 
     beaconNode.start();
 
     validatorClient.waitForLogMessageContaining(
-        "Beacon node is available. Resuming doppelganger detection");
-    validatorClient.waitForLogMessageContaining("Doppelganger detection check finished");
-    validatorClient.waitForLogMessageContaining("No validators doppelganger detected");
+        "Doppelganger detection: Validators cleared to start performing duties: 1.");
     validatorClient.waitForLogMessageContaining("Published attestation");
 
     validatorClient.stop();

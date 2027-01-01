@@ -265,6 +265,26 @@ public class ValidatorStatusProviderTest {
   }
 
   @Test
+  void shouldRepublishCachedStatusesOnValidatorsAddedWithoutFetchingAgain() {
+    final ValidatorStatus status = ValidatorStatus.active_ongoing;
+    final Map<BLSPublicKey, ValidatorStatus> expectedStatuses = Map.of(validatorKey, status);
+    when(validatorApiChannel.getValidatorStatuses(validatorKeys))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                Optional.of(Map.of(validatorKey, validatorDataWithStatus(status)))));
+
+    assertThat(provider.start()).isCompleted();
+    provider.onSlot(UInt64.ONE);
+    verify(validatorStatusSubscriber).onValidatorStatuses(expectedStatuses, false);
+
+    provider.onValidatorsAdded();
+
+    verify(validatorStatusSubscriber, times(2)).onValidatorStatuses(expectedStatuses, false);
+    verify(validatorApiChannel).getValidatorStatuses(validatorKeys);
+    verifyNoMoreInteractions(validatorApiChannel);
+  }
+
+  @Test
   void shouldPropagatePossibleMissingEvents() {
     when(validatorApiChannel.getValidatorStatuses(validatorKeys))
         .thenReturn(
