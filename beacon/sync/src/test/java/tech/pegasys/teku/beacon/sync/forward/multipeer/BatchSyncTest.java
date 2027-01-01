@@ -155,6 +155,86 @@ class BatchSyncTest {
   }
 
   @Test
+  void shouldSendBlocksToPreImportChannelWhenBatchIsNotRejected() {
+    final SignedBeaconBlock block = chainBuilder.generateBlockAtSlot(5).getBlock();
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    batches.receiveBlocks(batches.get(0), block);
+
+    verify(syncPreImportBlockChannel).onNewPreImportBlocks(List.of(block));
+  }
+
+  @Test
+  void shouldNotSendBlocksToPreImportChannelWhenFirstBatchDoesNotConnectToOurChain() {
+    final SignedBeaconBlock block = dataStructureUtil.randomSignedBeaconBlock(5);
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+    final Batch batch0 = batches.get(0);
+
+    batches.receiveBlocks(batch0, block);
+
+    batches.assertMarkedInvalid(batch0);
+    verify(syncPreImportBlockChannel, never()).onNewPreImportBlocks(List.of(block));
+  }
+
+  @Test
+  void shouldNotSendBlocksToPreImportChannelWhenBatchIsContested() {
+    final SignedBeaconBlock lastBlockOfBatch0 =
+        chainBuilder.generateBlockAtSlot(BATCH_SIZE).getBlock();
+    final SignedBeaconBlock unlinkedBlock =
+        dataStructureUtil.randomSignedBeaconBlock(BATCH_SIZE.plus(1));
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+    final Batch batch1 = batches.get(1);
+    batches.receiveBlocks(batches.get(0), lastBlockOfBatch0);
+
+    batches.receiveBlocks(batch1, unlinkedBlock);
+
+    batches.assertMarkedContested(batch1);
+    verify(syncPreImportBlockChannel, never()).onNewPreImportBlocks(List.of(unlinkedBlock));
+  }
+
+  @Test
+  void shouldNotImportConfirmedBatchUntilEarlierResetBatchesAreConfirmedAgain() {
+    final SignedBeaconBlock block0 = chainBuilder.generateBlockAtSlot(5).getBlock();
+    final SignedBeaconBlock omittedBlock0 = chainBuilder.generateBlockAtSlot(10).getBlock();
+    final SignedBeaconBlock block1 =
+        chainBuilder.generateBlockAtSlot(BATCH_SIZE.times(2)).getBlock();
+    final SignedBeaconBlock block2 =
+        chainBuilder.generateBlockAtSlot(BATCH_SIZE.times(3)).getBlock();
+    final SignedBeaconBlock block3 =
+        chainBuilder.generateBlockAtSlot(BATCH_SIZE.times(4)).getBlock();
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+
+    // Later batches arrive first and chain together, confirming both ends of batch2
+    batches.receiveBlocks(batch1, block1);
+    batches.receiveBlocks(batch2, block2);
+    batches.receiveBlocks(batches.get(3), block3);
+    assertThatBatch(batch2).isConfirmed();
+
+    // batch0 claims to be complete but is missing its last block, so it doesn't link to batch1 and
+    // both are reset, but batch2 is still confirmed
+    batches.receiveBlocks(batch0, block0);
+    batches.receiveBlocks(batch0);
+    assertThatBatch(batch0).isEmpty();
+    assertThatBatch(batch1).isEmpty();
+    assertThatBatch(batch2).isConfirmed();
+
+    // The parent of batch2 isn't available, so importing it now would penalise an honest peer
+    verifyNoInteractions(batchImporter);
+
+    // Once the earlier batches are confirmed again, everything is imported in order
+    batches.receiveBlocks(batch0, block0, omittedBlock0);
+    batches.receiveBlocks(batch1, block1);
+    assertBatchImported(batch0);
+    batches.getImportResult(batch0).complete(IMPORTED_ALL_BLOCKS);
+    assertBatchImported(batch1);
+    batches.getImportResult(batch1).complete(IMPORTED_ALL_BLOCKS);
+    assertBatchImported(batch2);
+  }
+
+  @Test
   void shouldCancelInProgressImportWhenAborted() {
     final SignedBlockAndState block5 = chainBuilder.generateBlockAtSlot(5);
     final SignedBlockAndState block26 = chainBuilder.generateBlockAtSlot(26);
@@ -172,28 +252,64 @@ class BatchSyncTest {
   }
 
   @Test
-  void shouldHandleImportCompletingExceptionallyAsFailedImport() {
-    final SignedBlockAndState block5 = chainBuilder.generateBlockAtSlot(5);
-    final SignedBlockAndState block26 = chainBuilder.generateBlockAtSlot(26);
+  void shouldRedownloadBatchesWithoutPenaltyWhenImportErrors() {
+    final SignedBlockAndState block25 = chainBuilder.generateBlockAtSlot(25);
+    final SignedBlockAndState block50 = chainBuilder.generateBlockAtSlot(50);
     final SafeFuture<SyncResult> syncResult = sync.syncToChain(targetChain);
 
     final Batch batch0 = batches.get(0);
     final Batch batch1 = batches.get(1);
-    batches.receiveBlocks(batch0, block5.getBlock());
-    batches.receiveBlocks(batch1, block26.getBlock());
+    batches.receiveBlocks(batch0, block25.getBlock());
+    batches.receiveBlocks(batch1, block50.getBlock());
     final SafeFuture<BatchImportResult> importResult = batches.getImportResult(batch0);
 
     importResult.completeExceptionally(new RuntimeException("Import blew up"));
 
-    // Treated as a failed import: batches forming a chain with it are invalid and get re-requested
-    batches.assertMarkedInvalid(batch0);
-    batches.assertMarkedInvalid(batch1);
+    // An exception may be a local bug, so no peer is penalised
+    batches.assertNotMarkedInvalid(batch0);
+    batches.assertNotMarkedContested(batch0);
+    batches.assertNotMarkedInvalid(batch1);
+    batches.assertNotMarkedContested(batch1);
+
+    // But the data of both batches is discarded
+    assertThatBatch(batch0).isEmpty();
+    assertThatBatch(batch1).isEmpty();
+
+    // And only requested again after a pause, so a persistent local error isn't retried constantly
+    timeProvider.advanceTimeBySeconds(4);
+    asyncRunner.executeDueActions();
+    assertThatBatch(batch0).isNotAwaitingBlocks();
+    assertThatBatch(batch1).isNotAwaitingBlocks();
+    timeProvider.advanceTimeBySeconds(1);
+    asyncRunner.executeDueActions();
+    assertThatBatch(batch0).isAwaitingBlocks();
+    assertThatBatch(batch1).isAwaitingBlocks();
     assertThat(syncResult).isNotDone();
 
     // And the importing state was released so the re-requested batch can be imported again
-    batches.receiveBlocks(batch0, block5.getBlock());
-    batches.receiveBlocks(batch1, block26.getBlock());
+    batches.receiveBlocks(batch0, block25.getBlock());
+    batches.receiveBlocks(batch1, block50.getBlock());
     verify(batchImporter, times(2)).importBatch(batches.getEventThreadOnlyBatch(batch0));
+  }
+
+  @Test
+  void shouldNotContestFollowingBatchBecauseOfResponseRequestedBeforeReset() {
+    final SignedBeaconBlock block5 = chainBuilder.generateBlockAtSlot(5).getBlock();
+    final SignedBeaconBlock block50 = chainBuilder.generateBlockAtSlot(50).getBlock();
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    // batch0 is confirmed by batch1 while the request for the rest of its range is in progress
+    batches.receiveBlocks(batch0, block5);
+    batches.receiveBlocks(batch1, block50);
+    batches.getImportResult(batch0).completeExceptionally(new RuntimeException("Import blew up"));
+
+    // There are no more blocks after block5, but that doesn't mean the discarded batch0 is empty
+    batches.receiveBlocks(batch0);
+    batches.receiveBlocks(batch1, block50);
+
+    batches.assertNotMarkedContested(batch1);
   }
 
   @Test
@@ -746,6 +862,136 @@ class BatchSyncTest {
   }
 
   @Test
+  void shouldContestAnchoredFirstBatchAfterExoneratingItTooManyTimes() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+
+    batches.receiveBlocks(
+        batch0, chainBuilder.generateBlockAtSlot(batch0.getLastSlot()).getBlock());
+
+    for (int i = 0; i < BatchSync.MAX_EXONERATIONS; i++) {
+      batches.receiveBlocks(
+          batch1, dataStructureUtil.randomSignedBeaconBlock(batch1.getFirstSlot()));
+      batches.assertNotMarkedContested(batch0);
+    }
+
+    batches.receiveBlocks(batch1, dataStructureUtil.randomSignedBeaconBlock(batch1.getFirstSlot()));
+
+    batches.assertMarkedContested(batch0);
+  }
+
+  @Test
+  void shouldContestAnchoredFirstBatchAfterTooManyExonerationsWhenEmptyBatchArrivesLast() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+
+    batches.receiveBlocks(
+        batch0, chainBuilder.generateBlockAtSlot(batch0.getLastSlot()).getBlock());
+
+    for (int i = 0; i < BatchSync.MAX_EXONERATIONS; i++) {
+      batches.receiveBlocks(
+          batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getLastSlot()));
+      batches.receiveBlocks(batch1);
+      batches.assertMarkedContested(batch2);
+      batches.assertNotMarkedContested(batch0);
+    }
+
+    batches.receiveBlocks(batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getLastSlot()));
+    batches.receiveBlocks(batch1);
+
+    batches.assertMarkedContested(batch0);
+  }
+
+  @Test
+  void shouldNeverContestBatchThatIsImporting() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+
+    batches.receiveBlocks(
+        batch0, chainBuilder.generateBlockAtSlot(batch0.getLastSlot()).getBlock());
+    // batch1 chains from batch0 but stops short of its last slot, so batch0 starts importing
+    // while batch1 itself can still be contested
+    batches.receiveBlocks(
+        batch1, chainBuilder.generateBlockAtSlot(batch1.getFirstSlot()).getBlock());
+    batches.receiveBlocks(batch1);
+    assertBatchImported(batch0);
+
+    batches.receiveBlocks(batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getFirstSlot()));
+    batches.assertMarkedContested(batch1);
+
+    for (int i = 0; i <= BatchSync.MAX_EXONERATIONS; i++) {
+      batches.receiveBlocks(
+          batch1, dataStructureUtil.randomSignedBeaconBlock(batch1.getLastSlot()));
+    }
+
+    batches.assertNotMarkedContested(batch0);
+  }
+
+  @Test
+  void shouldNotCountMismatchesWhileImportingTowardsExonerationLimit() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+
+    batches.receiveBlocks(
+        batch0, chainBuilder.generateBlockAtSlot(batch0.getLastSlot()).getBlock());
+    batches.receiveBlocks(
+        batch1, chainBuilder.generateBlockAtSlot(batch1.getFirstSlot()).getBlock());
+    batches.receiveBlocks(batch1);
+    assertBatchImported(batch0);
+    batches.receiveBlocks(batch2, dataStructureUtil.randomSignedBeaconBlock(batch2.getFirstSlot()));
+    for (int i = 0; i < BatchSync.MAX_EXONERATIONS; i++) {
+      batches.receiveBlocks(
+          batch1, dataStructureUtil.randomSignedBeaconBlock(batch1.getLastSlot()));
+    }
+
+    // The import stops without judging batch0, which is kept to be imported again later
+    batches.getImportResult(batch0).complete(EXECUTION_CLIENT_OFFLINE);
+    for (int i = 0; i < BatchSync.MAX_EXONERATIONS; i++) {
+      batches.receiveBlocks(
+          batch1, dataStructureUtil.randomSignedBeaconBlock(batch1.getLastSlot()));
+      batches.assertNotMarkedContested(batch0);
+    }
+  }
+
+  @Test
+  void shouldNotContestImportingBatchWhenLaterBatchesDoNotReachTargetHead() {
+    targetChain =
+        chainWith(
+            new SlotAndBlockRoot(BATCH_SIZE.times(2), dataStructureUtil.randomBytes32()),
+            syncSource);
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+
+    batches.receiveBlocks(
+        batch0, chainBuilder.generateBlockAtSlot(batch0.getLastSlot()).getBlock());
+    batches.receiveBlocks(
+        batch1, chainBuilder.generateBlockAtSlot(batch1.getFirstSlot()).getBlock());
+    assertBatchImported(batch0);
+
+    // batch1 ends without reaching the target head so is discarded, then comes back empty
+    batches.receiveBlocks(batch1);
+    batches.assertMarkedInvalid(batch1);
+    batches.receiveBlocks(batch1);
+
+    batches.assertMarkedContested(batch1);
+    batches.assertNotMarkedContested(batch0);
+    assertThatBatch(batch0).isConfirmed();
+  }
+
+  @Test
   void shouldContestFirstBatchThatDoesNotFullyCoverItsRangeWhenChainBreaks() {
     // Regression (cursor bugbot): a batch is marked complete as soon as a follow-up request
     // comes back empty, even if its last received block falls short of getLastSlot(). Such a
@@ -804,6 +1050,59 @@ class BatchSyncTest {
     // batch1's fork is unconfirmed even though it fully covers its range, so it cannot be
     // exonerated - it must remain contested and be retried from a different peer.
     batches.assertMarkedContested(batch1);
+  }
+
+  @Test
+  void shouldContestFirstBatchWhenItIsOnlyConfirmedByAnotherBatchOnAnUnconnectedFork() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+    final Batch batch3 = batches.get(3);
+
+    final SignedBeaconBlock fakeBlock1 =
+        dataStructureUtil.randomSignedBeaconBlock(batch1.getLastSlot());
+    final SignedBeaconBlock fakeBlock2 =
+        dataStructureUtil.randomSignedBeaconBlock(
+            batch2.getLastSlot().longValue(), fakeBlock1.getRoot());
+    final SignedBeaconBlock batch3Block =
+        dataStructureUtil.randomSignedBeaconBlock(batch3.getFirstSlot().plus(1));
+
+    batches.receiveBlocks(batch1, fakeBlock1);
+    batches.receiveBlocks(batch2, fakeBlock2);
+    assertThatBatch(batch2).hasConfirmedFirstBlock();
+
+    batches.receiveBlocks(batch3, batch3Block);
+
+    batches.assertMarkedContested(batch2);
+    batches.assertMarkedContested(batch3);
+  }
+
+  @Test
+  void shouldNotContestAnchoredFirstBatchWhenEarlierBatchArrivesLast() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch batch1 = batches.get(1);
+    final Batch batch2 = batches.get(2);
+    final Batch batch3 = batches.get(3);
+
+    final SignedBeaconBlock batch0Block =
+        chainBuilder.generateBlockAtSlot(batch0.getLastSlot()).getBlock();
+    final SignedBeaconBlock batch1Block =
+        chainBuilder.generateBlockAtSlot(batch1.getLastSlot()).getBlock();
+    final SignedBeaconBlock batch2Block =
+        chainBuilder.generateBlockAtSlot(batch2.getLastSlot()).getBlock();
+    final SignedBeaconBlock batch3Block =
+        dataStructureUtil.randomSignedBeaconBlock(batch3.getFirstSlot().plus(1));
+
+    batches.receiveBlocks(batch1, batch1Block);
+    batches.receiveBlocks(batch2, batch2Block);
+    batches.receiveBlocks(batch0, batch0Block);
+    batches.receiveBlocks(batch3, batch3Block);
+
+    batches.assertNotMarkedContested(batch2);
+    batches.assertMarkedContested(batch3);
   }
 
   @Test
@@ -1008,7 +1307,7 @@ class BatchSyncTest {
   }
 
   @Test
-  void shouldMarkAllBatchesInChainAsInvalidWhenBlockFailsToImport() {
+  void shouldMarkImportedBatchInvalidAndContestFollowingBatchesWhenBlockFailsToImport() {
     assertThat(sync.syncToChain(targetChain)).isNotDone();
 
     final Batch batch0 = batches.get(0);
@@ -1025,13 +1324,17 @@ class BatchSyncTest {
     batches.receiveBlocks(
         batch3, dataStructureUtil.randomSignedBeaconBlock(BATCH_SIZE.times(3).plus(1)));
 
-    // But then it turns out that a block in batch1 was invalid
+    // But then batch0 fails to import for a reason that may come from data only its peer supplied
     batches.getImportResult(batch0).complete(IMPORT_FAILED);
 
-    // So batches 0, 1 and 2 are all invalid because they form a chain.
+    // batch0 contained the invalid block, so its peer is penalised as invalid
     batches.assertMarkedInvalid(batch0);
-    batches.assertMarkedInvalid(batch1);
-    batches.assertMarkedInvalid(batch2);
+    // batches 1 and 2 only extended the invalid block, so they are discarded and re-downloaded
+    // with a small penalty instead of disconnecting their peers
+    batches.assertNotMarkedInvalid(batch1);
+    batches.assertMarkedContested(batch1);
+    batches.assertNotMarkedInvalid(batch2);
+    batches.assertMarkedContested(batch2);
 
     // Batch 3 is still unknown because it didn't line up with the others
     batches.assertNotMarkedInvalid(batch3);
@@ -1039,6 +1342,34 @@ class BatchSyncTest {
 
     // The batches are still active because they haven't been successfully imported
     assertBatchActive(batch0);
+  }
+
+  @Test
+  void shouldRedownloadEmptyFollowingBatchWithoutPenaltyWhenImportFails() {
+    assertThat(sync.syncToChain(targetChain)).isNotDone();
+
+    final Batch batch0 = batches.get(0);
+    final Batch emptyBatch = batches.get(1);
+    final Batch batch2 = batches.get(2);
+
+    batches.receiveBlocks(batch0, chainBuilder.generateBlockAtSlot(1).getBlock());
+    batches.receiveBlocks(emptyBatch);
+    batches.receiveBlocks(
+        batch2, chainBuilder.generateBlockAtSlot(BATCH_SIZE.times(2).plus(1)).getBlock());
+    assertThatBatch(emptyBatch).isConfirmedAsEmpty();
+
+    batches.getImportResult(batch0).complete(IMPORT_FAILED);
+
+    batches.assertMarkedInvalid(batch0);
+    // The empty batch's peer served nothing that built on the failed batch
+    batches.assertNotMarkedInvalid(emptyBatch);
+    batches.assertNotMarkedContested(emptyBatch);
+    // But the batches that confirmed it as empty are gone, so it is requested again
+    assertThatBatch(emptyBatch).isNotConfirmed();
+    assertThatBatch(emptyBatch).isAwaitingBlocks();
+    // And the batch after it, which does contain blocks, only gets a small penalty
+    batches.assertNotMarkedInvalid(batch2);
+    batches.assertMarkedContested(batch2);
   }
 
   @Test

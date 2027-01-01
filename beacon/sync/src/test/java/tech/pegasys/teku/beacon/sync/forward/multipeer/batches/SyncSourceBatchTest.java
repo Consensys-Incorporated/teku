@@ -199,6 +199,29 @@ public class SyncSourceBatchTest {
   }
 
   @Test
+  void markExonerated_shouldCountUntilBatchIsReset() {
+    final Batch batch = createBatch(1, 3);
+    batch.markExonerated();
+    batch.markExonerated();
+    assertThat(batch.getExonerationCount()).isEqualTo(2);
+
+    batch.markAsInvalid();
+
+    assertThat(batch.getExonerationCount()).isZero();
+  }
+
+  @Test
+  void markLastBlockConfirmed_shouldClearExonerationCount() {
+    final Batch batch = createBatch(1, 3);
+    batch.markExonerated();
+    batch.markExonerated();
+
+    batch.markLastBlockConfirmed();
+
+    assertThat(batch.getExonerationCount()).isZero();
+  }
+
+  @Test
   void shouldBeInvalidWhenInconsistentResponseReceived() {
     final Runnable callback = mock(Runnable.class);
     final Batch batch = createBatch(10, 10);
@@ -1219,6 +1242,58 @@ public class SyncSourceBatchTest {
     batch.requestMoreBlocks(() -> {});
     receiveBlocks(batch, realBlock);
     assertThat(batch.getBlocks()).containsExactly(realBlock);
+  }
+
+  @Test
+  void discardWithoutPenalty_shouldNotPenalizeSource() {
+    final Batch batch = createBatch(5, 10);
+    batch.requestMoreBlocks(() -> {});
+    receiveBlocks(batch, dataStructureUtil.randomSignedBeaconBlock(14));
+
+    batch.discardWithoutPenalty();
+
+    verifyNoInteractions(conflictResolutionStrategy);
+  }
+
+  @Test
+  void discardWithoutPenalty_shouldDiscardCurrentStateAndRerequestFromNewlySelectedSource() {
+    final Batch batch = createBatch(5, 10);
+    batch.requestMoreBlocks(() -> {});
+    receiveBlocks(batch, dataStructureUtil.randomSignedBeaconBlock(14));
+    assertThatBatch(batch).isComplete();
+
+    batch.discardWithoutPenalty();
+
+    assertThatBatch(batch).isNotComplete();
+    assertThatBatch(batch).isEmpty();
+
+    batch.requestMoreBlocks(() -> {});
+    assertThat(syncSources.get(batch)).hasSize(2);
+    getSyncSource(batch).assertRequestedBlocks(5, 10);
+  }
+
+  @Test
+  void shouldIgnoreResponseToRequestMadeBeforeBatchWasReset() {
+    final Batch batch = createBatch(5, 10);
+    final SignedBeaconBlock firstBlock = dataStructureUtil.randomSignedBeaconBlock(6);
+    batch.requestMoreBlocks(() -> {});
+    receiveBlocks(batch, firstBlock);
+    final Runnable callback = mock(Runnable.class);
+    batch.requestMoreBlocks(callback);
+
+    batch.discardWithoutPenalty();
+    // The rest of the range arrives, but the blocks before it are gone
+    receiveBlocks(batch, dataStructureUtil.randomSignedBeaconBlock(14, firstBlock.getRoot()));
+
+    assertThatBatch(batch).isEmpty();
+    assertThatBatch(batch).isNotComplete();
+    assertThatBatch(batch).isNotAwaitingBlocks();
+    verify(callback).run();
+    verifyNoInteractions(conflictResolutionStrategy);
+
+    // So the whole range is requested again
+    batch.requestMoreBlocks(() -> {});
+    getSyncSource(batch).assertRequestedBlocks(5, 10);
   }
 
   @Test

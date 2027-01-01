@@ -129,6 +129,8 @@ public class BatchImporter {
       return BatchImportResult.EXECUTION_CLIENT_OFFLINE;
     } else if (lastImportResult.dataNotAvailable) {
       return BatchImportResult.DATA_NOT_AVAILABLE;
+    } else if (lastImportResult.internalError()) {
+      return BatchImportResult.IMPORT_ERRORED;
     }
     LOG.debug(
         "Failed to import batch {}: {}",
@@ -204,6 +206,7 @@ public class BatchImporter {
         result.isSuccessful(),
         result.hasFailedExecutingExecutionPayload(),
         result.isDataNotAvailable(),
+        result.getFailureReason() == BlockImportResult.FailureReason.INTERNAL_ERROR,
         Optional.ofNullable(result.getFailureReason()).map(Enum::name).orElse(null),
         result.getFailureCause());
   }
@@ -213,6 +216,7 @@ public class BatchImporter {
         result.isSuccessful(),
         result.hasFailedExecution(),
         result.isDataNotAvailable(),
+        result.getFailureReason() == ExecutionPayloadImportResult.FailureReason.INTERNAL_ERROR,
         Optional.ofNullable(result.getFailureReason()).map(Enum::name).orElse(null),
         result.getFailureCause());
   }
@@ -354,6 +358,12 @@ public class BatchImporter {
           BlockImportResult.failedDataAvailabilityCheckNotAvailable(
               executionPayloadImportResult.getFailureCause()));
     }
+    if (executionPayloadImportResult.getFailureReason()
+        == ExecutionPayloadImportResult.FailureReason.INTERNAL_ERROR) {
+      return SafeFuture.completedFuture(
+          BlockImportResult.internalError(
+              executionPayloadImportResult.getFailureCause().orElseThrow()));
+    }
     LOG.debug(
         "Failed to import recovered parent execution payload by root {} for block at slot {}: {}",
         block.getParentRoot(),
@@ -398,12 +408,14 @@ public class BatchImporter {
       boolean isSuccessful,
       boolean failedPayloadExecution,
       boolean dataNotAvailable,
+      boolean internalError,
       String failureReason,
       Optional<Throwable> failureCause) {}
 
   public enum BatchImportResult {
     IMPORTED_ALL_BLOCKS,
     IMPORT_FAILED,
+    IMPORT_ERRORED,
     EXECUTION_CLIENT_OFFLINE,
     DATA_NOT_AVAILABLE;
 

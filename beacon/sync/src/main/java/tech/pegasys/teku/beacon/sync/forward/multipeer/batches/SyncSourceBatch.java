@@ -72,6 +72,7 @@ public class SyncSourceBatch implements Batch {
   private boolean firstBlockConfirmed = false;
   private boolean lastBlockConfirmed = false;
   private boolean awaitingBlocks = false;
+  private int exonerationCount = 0;
 
   private final List<SignedBeaconBlock> blocks = new ArrayList<>();
   private final Map<Bytes32, List<BlobSidecar>> blobSidecarsByBlockRoot = new HashMap<>();
@@ -194,6 +195,7 @@ public class SyncSourceBatch implements Batch {
   public void markLastBlockConfirmed() {
     final boolean wasConfirmed = isConfirmed();
     lastBlockConfirmed = true;
+    exonerationCount = 0;
     checkIfNewlyConfirmed(wasConfirmed);
   }
 
@@ -212,11 +214,27 @@ public class SyncSourceBatch implements Batch {
   }
 
   @Override
+  public void markExonerated() {
+    exonerationCount++;
+  }
+
+  @Override
+  public int getExonerationCount() {
+    return exonerationCount;
+  }
+
+  @Override
   public void markAsInvalid() {
     if (!contested) {
       currentSyncSource.ifPresent(
           source -> conflictResolutionStrategy.reportInvalidBatch(this, source));
     }
+    currentSyncSource = Optional.empty();
+    reset();
+  }
+
+  @Override
+  public void discardWithoutPenalty() {
     currentSyncSource = Optional.empty();
     reset();
   }
@@ -357,6 +375,7 @@ public class SyncSourceBatch implements Batch {
     contested = false;
     firstBlockConfirmed = false;
     lastBlockConfirmed = false;
+    exonerationCount = 0;
     blocks.clear();
     blobSidecarsByBlockRoot.clear();
     executionPayloadsByBlockRoot.clear();
@@ -374,6 +393,12 @@ public class SyncSourceBatch implements Batch {
     final List<SignedBeaconBlock> newBlocks = blockRequestHandler.complete();
 
     awaitingBlocks = false;
+
+    if (currentSyncSource.isEmpty()) {
+      // The batch was reset while this request was in progress. The response only covers what was
+      // missing at the time, so ignore it and let the whole range be requested again.
+      return;
+    }
 
     if (!validateNewBlocks(newBlocks, lastBlock)) {
       markAsInvalid();

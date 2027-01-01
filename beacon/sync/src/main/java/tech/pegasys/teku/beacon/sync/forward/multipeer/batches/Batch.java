@@ -78,6 +78,17 @@ public interface Batch {
 
   void markAsContested();
 
+  void discardWithoutPenalty();
+
+  /**
+   * Record that this batch was left out of a contested set even though the next batch failed to
+   * link to it. Cleared when the batch is reset, because the count is only evidence against the
+   * data the batch currently holds.
+   */
+  void markExonerated();
+
+  int getExonerationCount();
+
   /**
    * Discard the batch data and report the current sync source for having provided it. Unless the
    * batch is contested, the source is penalized as for any invalid data ({@code LARGE_PENALTY}, a
