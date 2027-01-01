@@ -16,6 +16,7 @@ package tech.pegasys.teku.networking.eth2.gossip.topics;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -25,7 +26,6 @@ import io.libp2p.core.pubsub.ValidationResult;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -71,7 +71,8 @@ public class Eth2TopicHandlerTest {
   private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
 
   @SuppressWarnings("unchecked")
-  private final OperationProcessor<SignedBeaconBlock> processor = mock(OperationProcessor.class);
+  private final OperationProcessor<SignedBeaconBlock> processor =
+      mock(OperationProcessor.class, CALLS_REAL_METHODS);
 
   @BeforeEach
   public void setup() {
@@ -587,8 +588,7 @@ public class Eth2TopicHandlerTest {
           spec.getNetworkingConfig(),
           debugDataDumper,
           decodedPrefixFilter,
-          inFlightLimiter,
-          OptionalInt.empty());
+          inFlightLimiter);
       this.forkDigest =
           recentChainData.getForkDigestByMilestone(SpecMilestone.PHASE0).orElseThrow();
       deserializer =

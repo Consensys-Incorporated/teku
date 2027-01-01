@@ -16,13 +16,14 @@ package tech.pegasys.teku.networking.eth2.gossip.subnets;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.libp2p.core.PeerId;
 import io.libp2p.core.pubsub.ValidationResult;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +39,7 @@ import tech.pegasys.teku.networking.eth2.gossip.encoding.GossipEncoding;
 import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
 import tech.pegasys.teku.networking.eth2.gossip.topics.topichandlers.Eth2TopicHandler;
 import tech.pegasys.teku.networking.p2p.gossip.GossipNetwork;
+import tech.pegasys.teku.networking.p2p.gossip.PreparedGossipMessage;
 import tech.pegasys.teku.networking.p2p.gossip.TopicChannel;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.SpecMilestone;
@@ -78,7 +80,8 @@ public class DataColumnSidecarSubnetSubscriptionsTest {
   private final GossipEncoding gossipEncoding = GossipEncoding.SSZ_SNAPPY;
 
   @SuppressWarnings("unchecked")
-  private final OperationProcessor<DataColumnSidecar> processor = mock(OperationProcessor.class);
+  private final OperationProcessor<DataColumnSidecar> processor =
+      mock(OperationProcessor.class, CALLS_REAL_METHODS);
 
   static Stream<Arguments> dataColumnSidecarForks() {
     return SPEC.getForkSchedule().getActiveMilestones().stream()
@@ -133,20 +136,28 @@ public class DataColumnSidecarSubnetSubscriptionsTest {
     verify(processor).process(eq(sidecar), any());
   }
 
-  @ParameterizedTest(name = "{0}")
-  @MethodSource("dataColumnSidecarForks")
-  void shouldOnlyLimitPendingSidecarsPerPeerFromGloas(
-      final SpecMilestone milestone, final UInt64 forkEpoch) {
+  @Test
+  @SuppressWarnings("unchecked")
+  void shouldPassSenderToProcessor() {
+    final UInt64 gloasEpoch = UInt64.valueOf(2);
+    final PeerId sender = PeerId.random();
+    final DataColumnSidecar sidecar = randomDataColumnSidecar(gloasEpoch);
     final DataColumnSidecarSubnetSubscriptions subnetSubscriptions =
-        createSubnetSubscriptions(forkEpoch);
+        createSubnetSubscriptions(gloasEpoch);
+    when(processor.process(any(), any()))
+        .thenReturn(SafeFuture.completedFuture(InternalValidationResult.ACCEPT));
     subnetSubscriptions.subscribeToSubnetId(SUBNET_ID);
+    final Eth2TopicHandler<DataColumnSidecar> topicHandler =
+        (Eth2TopicHandler<DataColumnSidecar>)
+            subnetSubscriptions.getSubscribedTopicHandler(SUBNET_ID);
+    final PreparedGossipMessage message =
+        topicHandler.prepareMessage(gossipEncoding.encode(sidecar), Optional.empty());
+    message.setSender(sender);
 
-    assertThat(
-            subnetSubscriptions.getSubscribedTopicHandler(SUBNET_ID).getMaxPendingMessagesPerPeer())
-        .isEqualTo(
-            milestone.isGreaterThanOrEqualTo(SpecMilestone.GLOAS)
-                ? OptionalInt.of(2)
-                : OptionalInt.empty());
+    assertThat(topicHandler.handleMessage(message)).isNotDone();
+    asyncRunner.executeQueuedActions();
+
+    verify(processor).process(sidecar, Optional.empty(), Optional.of(sender));
   }
 
   private DataColumnSidecarSubnetSubscriptions createSubnetSubscriptions(final UInt64 forkEpoch) {

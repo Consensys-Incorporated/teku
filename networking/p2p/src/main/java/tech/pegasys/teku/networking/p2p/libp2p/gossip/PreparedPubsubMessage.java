@@ -15,13 +15,11 @@ package tech.pegasys.teku.networking.p2p.libp2p.gossip;
 
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
-import io.libp2p.core.PeerId;
 import io.libp2p.core.pubsub.MessageApi;
 import io.libp2p.etc.types.WBytes;
 import io.libp2p.pubsub.AbstractPubsubMessage;
 import io.libp2p.pubsub.PubsubMessage;
 import io.libp2p.pubsub.gossip.GossipRouter;
-import java.util.Optional;
 import org.jetbrains.annotations.NotNull;
 import pubsub.pb.Rpc.Message;
 import tech.pegasys.teku.networking.p2p.gossip.PreparedGossipMessage;
@@ -39,7 +37,6 @@ public class PreparedPubsubMessage extends AbstractPubsubMessage {
   private final Message protobufMessage;
   private final PreparedGossipMessage preparedMessage;
   private final Supplier<WBytes> cachedMessageId;
-  private Optional<PeerId> sender = Optional.empty();
 
   public PreparedPubsubMessage(
       final Message protobufMessage, final PreparedGossipMessage preparedMessage) {
@@ -63,14 +60,5 @@ public class PreparedPubsubMessage extends AbstractPubsubMessage {
 
   public PreparedGossipMessage getPreparedMessage() {
     return preparedMessage;
-  }
-
-  /** The peer that sent this message, or empty if it wasn't received from a peer */
-  public Optional<PeerId> getSender() {
-    return sender;
-  }
-
-  void setSender(final PeerId sender) {
-    this.sender = Optional.of(sender);
   }
 }

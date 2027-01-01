@@ -15,6 +15,7 @@ package tech.pegasys.teku.networking.eth2.gossip;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
@@ -65,7 +66,8 @@ public class DataColumnSidecarGossipManagerTest {
       Pattern.compile("data_column_sidecar_(\\d+)");
 
   @SuppressWarnings("unchecked")
-  private final OperationProcessor<DataColumnSidecar> processor = mock(OperationProcessor.class);
+  private final OperationProcessor<DataColumnSidecar> processor =
+      mock(OperationProcessor.class, CALLS_REAL_METHODS);
 
   private final GossipNetwork gossipNetwork = mock(GossipNetwork.class);
   private final GossipEncoding gossipEncoding = GossipEncoding.SSZ_SNAPPY;

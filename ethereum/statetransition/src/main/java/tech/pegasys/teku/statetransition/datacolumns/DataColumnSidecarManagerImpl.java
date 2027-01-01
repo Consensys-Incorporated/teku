@@ -13,6 +13,9 @@
 
 package tech.pegasys.teku.statetransition.datacolumns;
 
+import com.google.common.collect.HashMultiset;
+import com.google.common.collect.Multiset;
+import io.libp2p.core.PeerId;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -20,6 +23,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
+import org.hyperledger.besu.plugin.services.metrics.Counter;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.MetricsHistogram;
@@ -41,6 +45,9 @@ import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 public class DataColumnSidecarManagerImpl
     implements DataColumnSidecarManager, ReceivedBlockEventsChannel {
   private static final Logger LOG = LogManager.getLogger();
+  // A peer sends one sidecar per block for each column, and two blocks can be pending at once
+  private static final int MAX_WAITING_SIDECARS_PER_PEER_AND_COLUMN = 2;
+
   private final Spec spec;
   private final DataColumnSidecarGossipValidator validator;
   private final GossipValidationHelper gossipValidationHelper;
@@ -51,6 +58,8 @@ public class DataColumnSidecarManagerImpl
       Subscribers.create(true);
   private final DasGossipLogger dasGossipLogger;
   private final MetricsHistogram histogram;
+  private final Counter peerLimitIgnoredCounter;
+  private final Multiset<PeerAndColumn> waitingSidecars = HashMultiset.create();
 
   public DataColumnSidecarManagerImpl(
       final Spec spec,
@@ -76,17 +85,25 @@ public class DataColumnSidecarManagerImpl
             TekuMetricCategory.BEACON,
             "data_column_sidecar_gossip_verification_seconds",
             "Full runtime of data column sidecars gossip verification");
+    this.peerLimitIgnoredCounter =
+        metricsSystem.createCounter(
+            TekuMetricCategory.BEACON,
+            "data_column_sidecars_peer_limit_ignored_total",
+            "Total number of data column sidecars ignored instead of waiting for their block,"
+                + " because the peer already had too many waiting");
   }
 
   @Override
   public SafeFuture<InternalValidationResult> onDataColumnSidecarGossip(
-      final DataColumnSidecar dataColumnSidecar, final Optional<UInt64> arrivalTimestamp) {
+      final DataColumnSidecar dataColumnSidecar,
+      final Optional<UInt64> arrivalTimestamp,
+      final Optional<PeerId> sender) {
     LOG.trace("Received data column sidecar from GOSSIP: {}", dataColumnSidecar);
     return validate(validator::validate, dataColumnSidecar)
         .thenCompose(
             result ->
                 result.isSaveForFuture() && canWaitForBlock(dataColumnSidecar)
-                    ? waitForBlock(dataColumnSidecar)
+                    ? waitForBlockWithinPeerLimit(dataColumnSidecar, sender)
                     : SafeFuture.completedFuture(result))
         .thenPeek(
             res -> {
@@ -122,6 +139,31 @@ public class DataColumnSidecarManagerImpl
   private boolean exceedsMaxBlobsPerBlock(final DataColumnSidecar dataColumnSidecar) {
     return dataColumnSidecar.getColumn().size()
         > spec.getMaxBlobsPerBlockAtSlot(dataColumnSidecar.getSlot()).orElseThrow();
+  }
+
+  private SafeFuture<InternalValidationResult> waitForBlockWithinPeerLimit(
+      final DataColumnSidecar dataColumnSidecar, final Optional<PeerId> sender) {
+    if (sender.isEmpty()) {
+      return waitForBlock(dataColumnSidecar);
+    }
+    final PeerAndColumn peerAndColumn =
+        new PeerAndColumn(sender.get(), dataColumnSidecar.getIndex());
+    synchronized (waitingSidecars) {
+      if (waitingSidecars.count(peerAndColumn) >= MAX_WAITING_SIDECARS_PER_PEER_AND_COLUMN) {
+        peerLimitIgnoredCounter.inc();
+        return SafeFuture.completedFuture(
+            InternalValidationResult.ignore(
+                "Peer has too many data column sidecars waiting for their block"));
+      }
+      waitingSidecars.add(peerAndColumn);
+    }
+    return SafeFuture.of(() -> waitForBlock(dataColumnSidecar))
+        .alwaysRun(
+            () -> {
+              synchronized (waitingSidecars) {
+                waitingSidecars.remove(peerAndColumn);
+              }
+            });
   }
 
   private SafeFuture<InternalValidationResult> waitForBlock(
@@ -184,4 +226,6 @@ public class DataColumnSidecarManagerImpl
       final ValidDataColumnSidecarsListener sidecarsListener) {
     validDataColumnSidecarsSubscribers.subscribe(sidecarsListener);
   }
+
+  private record PeerAndColumn(PeerId peer, UInt64 column) {}
 }

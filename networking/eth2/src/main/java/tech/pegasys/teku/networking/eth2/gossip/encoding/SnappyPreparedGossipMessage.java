@@ -15,6 +15,7 @@ package tech.pegasys.teku.networking.eth2.gossip.encoding;
 
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
+import io.libp2p.core.PeerId;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.bytes.Bytes4;
@@ -46,6 +47,7 @@ class SnappyPreparedGossipMessage implements PreparedGossipMessage {
   private final MessageIdCalculator messageIdCalculator;
   private final NetworkingSpecConfig networkingConfig;
   private final Optional<UInt64> arrivalTimestamp;
+  private Optional<PeerId> sender = Optional.empty();
 
   private final Supplier<MessageIdAndPrefix> messageIdAndPrefix =
       Suppliers.memoize(this::computeMessageIdAndPrefix);
@@ -170,6 +172,16 @@ class SnappyPreparedGossipMessage implements PreparedGossipMessage {
   @Override
   public Optional<UInt64> getArrivalTimestamp() {
     return arrivalTimestamp;
+  }
+
+  @Override
+  public Optional<PeerId> getSender() {
+    return sender;
+  }
+
+  @Override
+  public void setSender(final PeerId sender) {
+    this.sender = Optional.of(sender);
   }
 
   private record MessageIdAndPrefix(

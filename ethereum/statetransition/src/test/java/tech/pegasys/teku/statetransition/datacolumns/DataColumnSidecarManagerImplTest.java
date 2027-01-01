@@ -23,6 +23,7 @@ import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ACCEPT;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.SAVE_FOR_FUTURE;
 
+import io.libp2p.core.PeerId;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -206,6 +207,71 @@ class DataColumnSidecarManagerImplTest {
     verify(validator, never()).validateBeforeBlockImport(any());
   }
 
+  @Test
+  void shouldIgnoreSidecarsOverPeerLimitInsteadOfWaiting() {
+    final PeerId peer = PeerId.random();
+    assertThat(receiveFrom(peer, sidecarForColumn(0))).isNotDone();
+    assertThat(receiveFrom(peer, sidecarForColumn(0))).isNotDone();
+
+    assertThat(receiveFrom(peer, sidecarForColumn(0)))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+
+    assertThat(receiveFrom(peer, sidecarForColumn(1))).isNotDone();
+    assertThat(receiveFrom(PeerId.random(), sidecarForColumn(0))).isNotDone();
+  }
+
+  @Test
+  void shouldStillValidateSidecarsFromPeerOverLimit() {
+    final PeerId peer = PeerId.random();
+    assertThat(receiveFrom(peer, sidecarForColumn(0))).isNotDone();
+    assertThat(receiveFrom(peer, sidecarForColumn(0))).isNotDone();
+
+    final DataColumnSidecar validSidecar = sidecarForColumn(0);
+    whenValidated(ACCEPT);
+    assertThat(receiveFrom(peer, validSidecar)).isCompletedWithValue(ACCEPT);
+    verify(listener).onNewValidSidecar(validSidecar, RemoteOrigin.GOSSIP);
+
+    whenValidated(REJECT);
+    assertThat(receiveFrom(peer, sidecarForColumn(0))).isCompletedWithValue(REJECT);
+  }
+
+  @Test
+  void shouldCountSidecarTowardsPeerLimitUntilItsResultIsFinal() {
+    final PeerId peer = PeerId.random();
+    final SafeFuture<InternalValidationResult> first = receiveFrom(peer, sidecarForColumn(0));
+    assertThat(receiveFrom(peer, sidecarForColumn(0))).isNotDone();
+
+    // Moves to the verified pool, so it's still waiting
+    whenValidatedBeforeImport(ACCEPT);
+    manager.onBlockValidated(block);
+    assertThat(first).isNotDone();
+    assertThat(receiveFrom(peer, sidecarForColumn(0)))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+
+    whenValidated(ACCEPT);
+    manager.onBlockImported(block, false);
+    assertThat(first).isCompletedWithValue(ACCEPT);
+
+    whenValidated(SAVE_FOR_FUTURE);
+    assertThat(receiveFrom(peer, sidecarForColumn(0))).isNotDone();
+  }
+
+  @Test
+  void shouldFreePeerLimitWhenValidationFails() {
+    final PeerId peer = PeerId.random();
+    when(validator.validateBeforeBlockImport(any())).thenThrow(new IllegalStateException("failed"));
+    for (int i = 0; i < 3; i++) {
+      assertThat(receiveFrom(peer, sidecarForColumn(0))).isCompletedExceptionally();
+    }
+  }
+
+  @Test
+  void shouldNotLimitSidecarsWithoutSender() {
+    for (int i = 0; i < 5; i++) {
+      assertThat(receive(sidecarForColumn(0))).isNotDone();
+    }
+  }
+
   private PendingDataColumnSidecarPool createPool(final long maxBytesPerPool) {
     final PendingDataColumnSidecarPool pool =
         new PoolFactory(new StubMetricsSystem())
@@ -230,7 +296,20 @@ class DataColumnSidecarManagerImplTest {
   }
 
   private SafeFuture<InternalValidationResult> receive(final DataColumnSidecar sidecar) {
-    return manager.onDataColumnSidecarGossip(sidecar, Optional.empty());
+    return manager.onDataColumnSidecarGossip(sidecar, Optional.empty(), Optional.empty());
+  }
+
+  private SafeFuture<InternalValidationResult> receiveFrom(
+      final PeerId peer, final DataColumnSidecar sidecar) {
+    return manager.onDataColumnSidecarGossip(sidecar, Optional.empty(), Optional.of(peer));
+  }
+
+  private DataColumnSidecar sidecarForColumn(final int column) {
+    return dataStructureUtil.new RandomDataColumnSidecarBuilder()
+        .slot(SLOT)
+        .beaconBlockRoot(block.getRoot())
+        .index(UInt64.valueOf(column))
+        .build();
   }
 
   private void whenValidated(final InternalValidationResult result) {

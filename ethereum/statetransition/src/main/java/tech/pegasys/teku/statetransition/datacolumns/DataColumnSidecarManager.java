@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.statetransition.datacolumns;
 
+import io.libp2p.core.PeerId;
 import java.util.Optional;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -25,7 +26,9 @@ public interface DataColumnSidecarManager {
       new DataColumnSidecarManager() {
         @Override
         public SafeFuture<InternalValidationResult> onDataColumnSidecarGossip(
-            final DataColumnSidecar sidecar, final Optional<UInt64> arrivalTimestamp) {
+            final DataColumnSidecar sidecar,
+            final Optional<UInt64> arrivalTimestamp,
+            final Optional<PeerId> sender) {
           return SafeFuture.completedFuture(InternalValidationResult.ACCEPT);
         }
 
@@ -35,7 +38,7 @@ public interface DataColumnSidecarManager {
       };
 
   SafeFuture<InternalValidationResult> onDataColumnSidecarGossip(
-      DataColumnSidecar sidecar, Optional<UInt64> arrivalTimestamp);
+      DataColumnSidecar sidecar, Optional<UInt64> arrivalTimestamp, Optional<PeerId> sender);
 
   void subscribeToValidDataColumnSidecars(ValidDataColumnSidecarsListener sidecarsListener);
 }

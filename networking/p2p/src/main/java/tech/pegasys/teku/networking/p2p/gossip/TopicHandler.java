@@ -15,7 +15,6 @@ package tech.pegasys.teku.networking.p2p.gossip;
 
 import io.libp2p.core.pubsub.ValidationResult;
 import java.util.Optional;
-import java.util.OptionalInt;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -43,14 +42,4 @@ public interface TopicHandler {
    * @return max message size in bytes
    */
   int getMaxMessageSize();
-
-  /**
-   * Maximum number of messages from a single peer that can be waiting for their validation result.
-   * Any further message from that peer is ignored.
-   *
-   * @return the limit, or empty if there is none
-   */
-  default OptionalInt getMaxPendingMessagesPerPeer() {
-    return OptionalInt.empty();
-  }
 }

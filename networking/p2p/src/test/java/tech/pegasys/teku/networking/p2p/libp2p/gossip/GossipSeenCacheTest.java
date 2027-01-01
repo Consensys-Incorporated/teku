@@ -126,7 +126,7 @@ class GossipSeenCacheTest {
     final List<Optional<PeerId>> senders = new CopyOnWriteArrayList<>();
     router.initHandler(
         msg -> {
-          senders.add(((PreparedPubsubMessage) msg).getSender());
+          senders.add(((PreparedPubsubMessage) msg).getPreparedMessage().getSender());
           return CompletableFuture.completedFuture(ValidationResult.Valid);
         });
 
@@ -161,6 +161,8 @@ class GossipSeenCacheTest {
         final Bytes payload, final Optional<UInt64> arrivalTimestamp) {
       final Bytes32 messageId = Bytes32.leftPad(Bytes.ofUnsignedInt(nextId.incrementAndGet()));
       return new PreparedGossipMessage() {
+        private Optional<PeerId> sender = Optional.empty();
+
         @Override
         public Bytes getMessageId() {
           return messageId;
@@ -179,6 +181,16 @@ class GossipSeenCacheTest {
         @Override
         public Optional<UInt64> getArrivalTimestamp() {
           return arrivalTimestamp;
+        }
+
+        @Override
+        public Optional<PeerId> getSender() {
+          return sender;
+        }
+
+        @Override
+        public void setSender(final PeerId sender) {
+          this.sender = Optional.of(sender);
         }
       };
     }

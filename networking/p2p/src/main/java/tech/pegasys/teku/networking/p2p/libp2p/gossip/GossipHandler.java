@@ -13,25 +13,19 @@
 
 package tech.pegasys.teku.networking.p2p.libp2p.gossip;
 
-import io.libp2p.core.PeerId;
 import io.libp2p.core.pubsub.MessageApi;
 import io.libp2p.core.pubsub.PubsubPublisherApi;
 import io.libp2p.core.pubsub.Topic;
 import io.libp2p.core.pubsub.ValidationResult;
 import io.libp2p.pubsub.PubsubMessage;
 import io.netty.buffer.Unpooled;
-import java.util.Map;
-import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.tuweni.bytes.Bytes;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.hyperledger.besu.plugin.services.metrics.Counter;
-import org.hyperledger.besu.plugin.services.metrics.LabelledMetric;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.networking.p2p.gossip.TopicHandler;
@@ -46,8 +40,6 @@ public class GossipHandler implements Function<MessageApi, CompletableFuture<Val
   private final PubsubPublisherApi publisher;
   private final TopicHandler handler;
   private final Counter messageCounter;
-  private final LabelledMetric<Counter> peerLimitIgnoredCounter;
-  private final Map<PeerId, Integer> pendingMessagesByPeer = new ConcurrentHashMap<>();
 
   public GossipHandler(
       final MetricsSystem metricsSystem,
@@ -65,13 +57,6 @@ public class GossipHandler implements Function<MessageApi, CompletableFuture<Val
                 "Total number of gossip messages received (avoid libp2p deduplication)",
                 "topic")
             .labels(topic.getTopic());
-    this.peerLimitIgnoredCounter =
-        metricsSystem.createLabelledCounter(
-            TekuMetricCategory.LIBP2P,
-            "gossip_messages_peer_limit_ignored_total",
-            "Total number of gossip messages ignored because the peer already had too many messages"
-                + " waiting for validation",
-            "topic");
   }
 
   @Override
@@ -93,26 +78,7 @@ public class GossipHandler implements Function<MessageApi, CompletableFuture<Val
       throw new IllegalArgumentException(
           "Don't know this PubsubMessage implementation: " + pubsubMessage.getClass());
     }
-    final OptionalInt maxPendingMessages = handler.getMaxPendingMessagesPerPeer();
-    final Optional<PeerId> sender = gossipPubsubMessage.getSender();
-    if (maxPendingMessages.isEmpty() || sender.isEmpty()) {
-      return handler.handleMessage(gossipPubsubMessage.getPreparedMessage());
-    }
-
-    final PeerId peer = sender.get();
-    if (pendingMessagesByPeer.getOrDefault(peer, 0) >= maxPendingMessages.getAsInt()) {
-      peerLimitIgnoredCounter.labels(topic.getTopic()).inc();
-      LOG.trace("Ignoring message for topic {}, too many pending from peer {}", topic, peer);
-      return SafeFuture.completedFuture(ValidationResult.Ignore);
-    }
-
-    pendingMessagesByPeer.merge(peer, 1, Integer::sum);
-    return SafeFuture.of(() -> handler.handleMessage(gossipPubsubMessage.getPreparedMessage()))
-        .alwaysRun(() -> removePendingMessage(peer));
-  }
-
-  private void removePendingMessage(final PeerId peer) {
-    pendingMessagesByPeer.computeIfPresent(peer, (__, count) -> count > 1 ? count - 1 : null);
+    return handler.handleMessage(gossipPubsubMessage.getPreparedMessage());
   }
 
   public SafeFuture<Void> gossip(final Bytes bytes) {

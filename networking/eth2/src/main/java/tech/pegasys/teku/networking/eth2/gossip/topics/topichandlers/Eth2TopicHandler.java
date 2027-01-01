@@ -18,7 +18,6 @@ import static tech.pegasys.teku.infrastructure.logging.P2PLogger.P2P_LOG;
 import com.google.common.base.Suppliers;
 import io.libp2p.core.pubsub.ValidationResult;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
@@ -65,7 +64,6 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
   private final String topic;
   private final DecodedPrefixFilter decodedPrefixFilter;
   private final GossipInFlightLimiter inFlightLimiter;
-  private final OptionalInt maxPendingMessagesPerPeer;
   final TimeProvider timeProvider;
 
   // every slot of mainnet config
@@ -93,35 +91,8 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
         messageType,
         networkingConfig,
         debugDataDumper,
-        OptionalInt.empty());
-  }
-
-  public Eth2TopicHandler(
-      final RecentChainData recentChainData,
-      final AsyncRunner asyncRunner,
-      final OperationProcessor<MessageT> processor,
-      final GossipEncoding gossipEncoding,
-      final Bytes4 forkDigest,
-      final String topicName,
-      final OperationValidator<MessageT> forkValidator,
-      final SszSchema<MessageT> messageType,
-      final NetworkingSpecConfig networkingConfig,
-      final DebugDataDumper debugDataDumper,
-      final OptionalInt maxPendingMessagesPerPeer) {
-    this(
-        recentChainData,
-        asyncRunner,
-        processor,
-        gossipEncoding,
-        forkDigest,
-        topicName,
-        forkValidator,
-        messageType,
-        networkingConfig,
-        debugDataDumper,
         DecodedPrefixFilter.ACCEPT_ALL,
-        GossipInFlightLimiter.UNLIMITED,
-        maxPendingMessagesPerPeer);
+        GossipInFlightLimiter.UNLIMITED);
   }
 
   /**
@@ -129,7 +100,6 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
    *     message it doesn't accept is ignored without being decoded
    * @param inFlightLimiter limits the total uncompressed size of the messages that are queued or
    *     being processed, any message over the limit is ignored without being decoded
-   * @param maxPendingMessagesPerPeer see {@link TopicHandler#getMaxPendingMessagesPerPeer()}
    */
   public Eth2TopicHandler(
       final RecentChainData recentChainData,
@@ -143,11 +113,9 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
       final NetworkingSpecConfig networkingConfig,
       final DebugDataDumper debugDataDumper,
       final DecodedPrefixFilter decodedPrefixFilter,
-      final GossipInFlightLimiter inFlightLimiter,
-      final OptionalInt maxPendingMessagesPerPeer) {
+      final GossipInFlightLimiter inFlightLimiter) {
     this.decodedPrefixFilter = decodedPrefixFilter;
     this.inFlightLimiter = inFlightLimiter;
-    this.maxPendingMessagesPerPeer = maxPendingMessagesPerPeer;
     this.asyncRunner = asyncRunner;
     this.processor = processor;
     this.gossipEncoding = gossipEncoding;
@@ -229,7 +197,7 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
                         InternalValidationResult.reject("Incorrect spec milestone")));
               }
               return processor
-                  .process(deserialized, message.getArrivalTimestamp())
+                  .process(deserialized, message.getArrivalTimestamp(), message.getSender())
                   .thenApply(
                       internalValidation -> {
                         processMessage(internalValidation, message);
@@ -312,11 +280,6 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
     // the gate runs on the compressed payload, so allow snappy's worst-case expansion of a
     // MAX_PAYLOAD_SIZE payload. The uncompressed bound is enforced when decompressing.
     return LibP2PParamsFactory.maxCompressedLength(networkingConfig.getMaxPayloadSize());
-  }
-
-  @Override
-  public OptionalInt getMaxPendingMessagesPerPeer() {
-    return maxPendingMessagesPerPeer;
   }
 
   protected MessageT deserialize(final PreparedGossipMessage message) throws DecodingException {

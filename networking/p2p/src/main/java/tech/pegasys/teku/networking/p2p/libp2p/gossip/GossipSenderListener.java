@@ -29,7 +29,7 @@ class GossipSenderListener implements GossipRouterEventListener {
   @Override
   public void notifyUnseenMessage(final PeerId peerId, final PubsubMessage msg) {
     if (msg instanceof PreparedPubsubMessage preparedPubsubMessage) {
-      preparedPubsubMessage.setSender(peerId);
+      preparedPubsubMessage.getPreparedMessage().setSender(peerId);
     }
   }
 

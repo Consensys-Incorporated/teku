@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.networking.eth2.gossip.topics;
 
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.safeJoin;
 
@@ -50,7 +51,8 @@ public abstract class AbstractTopicHandlerTest<T> {
   protected final StubAsyncRunner asyncRunner = new StubAsyncRunner();
 
   @SuppressWarnings("unchecked")
-  protected final OperationProcessor<T> processor = mock(OperationProcessor.class);
+  protected final OperationProcessor<T> processor =
+      mock(OperationProcessor.class, CALLS_REAL_METHODS);
 
   protected Eth2TopicHandler<?> topicHandler;
 
