@@ -91,6 +91,10 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
 
     final List<BlockEntryAndBlock> blocks =
         metaData.getBlocks().stream()
+            // A pending block has been seen but not imported. Teku's fork choice can't hold a block
+            // without its state, so leave it out: validation then stops one rule earlier, on the
+            // unknown parent, which is also an IGNORE.
+            .filter(blockEntry -> !blockEntry.isPending())
             .map(
                 blockEntry ->
                     new BlockEntryAndBlock(
@@ -340,6 +344,9 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
       @JsonProperty(value = "failed", defaultValue = "false")
       private boolean failed;
 
+      @JsonProperty(value = "pending", defaultValue = "false")
+      private boolean pending;
+
       @JsonProperty(value = "payload")
       private String payload;
 
@@ -352,6 +359,10 @@ public class GossipExecutionPayloadBidTestExecutor implements TestExecutor {
 
       public boolean isFailed() {
         return failed;
+      }
+
+      public boolean isPending() {
+        return pending;
       }
 
       public String getPayload() {
