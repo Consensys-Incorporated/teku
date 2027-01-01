@@ -71,6 +71,17 @@ class BlobKzgCommitmentsProviderTest {
   }
 
   @Test
+  void returnsSlotOfNewBlock() {
+    final SignedBeaconBlock block =
+        dataStructureUtil.randomSignedBeaconBlockWithCommitments(UInt64.ONE, 3);
+    assertThat(provider.getBlockSlot(block.getRoot())).isEmpty();
+
+    provider.onNewBlock(block);
+
+    assertThat(provider.getBlockSlot(block.getRoot())).contains(UInt64.ONE);
+  }
+
+  @Test
   void returnsStateOnlyCheckpointCommitmentsWithoutRequiringBlock() {
     final BeaconStateGloas state =
         BeaconStateGloas.required(dataStructureUtil.randomBeaconState(UInt64.valueOf(8)));

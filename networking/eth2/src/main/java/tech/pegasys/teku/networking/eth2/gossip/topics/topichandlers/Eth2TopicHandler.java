@@ -201,7 +201,7 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
                 return SafeFuture.completedFuture(ValidationResult.Ignore);
               }
               return processor
-                  .process(deserialized, message.getArrivalTimestamp())
+                  .process(deserialized, message.getArrivalTimestamp(), message.getSender())
                   .thenApply(
                       internalValidation -> {
                         processMessage(internalValidation, message);

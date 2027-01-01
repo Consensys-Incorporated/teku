@@ -50,6 +50,8 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
       Subscribers.create(true);
   private final Subscribers<RequiredBlockRootDroppedSubscriber>
       requiredBlockRootDroppedSubscribers = Subscribers.create(true);
+  private final Subscribers<ItemDroppedSubscriber<T>> itemDroppedSubscribers =
+      Subscribers.create(true);
 
   private final Map<Bytes32, T> pendingItems = new HashMap<>();
   private final NavigableSet<SlotAndRoot> orderedPendingItems =
@@ -127,19 +129,25 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
   }
 
   public synchronized void add(final T item) {
+    if (!addIfPossible(item)) {
+      notifyItemDropped(item);
+    }
+  }
+
+  private boolean addIfPossible(final T item) {
     final UInt64 slot = targetSlotFunction.apply(item);
     if (shouldIgnoreItemAtSlot(slot)) {
       // Ignore items outside of the range we care about
-      return;
+      return false;
     }
 
     if (maxItems <= 0) {
-      return;
+      return false;
     }
 
     final Bytes32 itemRoot = hashTreeRootFunction.apply(item);
     if (pendingItems.containsKey(itemRoot)) {
-      return;
+      return false;
     }
 
     final long itemWeight = getItemWeight(item);
@@ -149,7 +157,7 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
           slot,
           itemWeight,
           maxTotalWeight);
-      return;
+      return false;
     }
 
     while (shouldRemoveOldestItemBeforeAdding(itemWeight)) {
@@ -162,7 +170,7 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
       LOG.trace(
           "Dropping unattached item at slot {} because no pending pool capacity is available",
           slot);
-      return;
+      return false;
     }
 
     final Collection<Bytes32> requiredRoots = requiredBlockRootsFunction.apply(item);
@@ -192,6 +200,7 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
     newRequiredRoots.forEach(
         requiredRoot ->
             requiredBlockRootSubscribers.forEach(s -> s.onRequiredBlockRoot(requiredRoot)));
+    return true;
   }
 
   public synchronized void remove(final T item) {
@@ -347,6 +356,14 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
     requiredBlockRootDroppedSubscribers.subscribe(subscriber);
   }
 
+  public void subscribeItemDropped(final ItemDroppedSubscriber<T> subscriber) {
+    itemDroppedSubscribers.subscribe(subscriber);
+  }
+
+  private void notifyItemDropped(final T item) {
+    itemDroppedSubscribers.forEach(s -> s.onItemDropped(item));
+  }
+
   @VisibleForTesting
   @Override
   protected synchronized void prune(final UInt64 slotLimit) {
@@ -358,7 +375,12 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
       toRemove.add(pendingItems.get(slotAndRoot.getRoot()));
     }
 
-    toRemove.forEach(this::remove);
+    toRemove.forEach(this::drop);
+  }
+
+  private void drop(final T item) {
+    remove(item);
+    notifyItemDropped(item);
   }
 
   private SlotAndRoot toSlotAndRoot(final T item) {
@@ -388,7 +410,7 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
     if (toRemove == null) {
       return false;
     }
-    remove(pendingItems.get(toRemove.getRoot()));
+    drop(pendingItems.get(toRemove.getRoot()));
     return true;
   }
 
@@ -398,6 +420,10 @@ public class PendingPool<T> extends AbstractIgnoringFutureHistoricalSlot {
 
   public interface RequiredBlockRootDroppedSubscriber {
     void onRequiredBlockRootDropped(Bytes32 blockRoot);
+  }
+
+  public interface ItemDroppedSubscriber<T> {
+    void onItemDropped(T item);
   }
 
   private static class SlotAndRoot {

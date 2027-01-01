@@ -119,6 +119,7 @@ public class DataColumnSidecarGossipValidator {
   private final Set<DataColumnSidecarTrackingKey> receivedValidDataColumnSidecarInfoSet;
   private final Set<InclusionProofInfo> validInclusionProofInfoSet;
   private final Set<Bytes32> validSignedBlockHeaders;
+  private final Set<Bytes32> sidecarRootsWithValidKzgProofs;
   private final GossipValidationHelper gossipValidationHelper;
   private final Supplier<BlobKzgCommitmentsProvider> blobKzgCommitmentsProviderSupplier;
   private final Map<Bytes32, BlockImportResult> invalidBlockRoots;
@@ -168,7 +169,8 @@ public class DataColumnSidecarGossipValidator {
         timeProvider,
         LimitedSet.createSynchronizedLRU(validInfoSize),
         LimitedSet.createSynchronizedLRU(validSignedBlockHeadersSize),
-        LimitedSet.createSynchronizedLRU(validSignedBlockHeadersSize));
+        LimitedSet.createSynchronizedLRU(validSignedBlockHeadersSize),
+        LimitedSet.createSynchronizedLRU(validInfoSize));
   }
 
   @VisibleForTesting
@@ -185,7 +187,8 @@ public class DataColumnSidecarGossipValidator {
       final TimeProvider timeProvider,
       final Set<DataColumnSidecarTrackingKey> receivedValidDataColumnSidecarInfoSet,
       final Set<InclusionProofInfo> validInclusionProofInfoSet,
-      final Set<Bytes32> validSignedBlockHeaders) {
+      final Set<Bytes32> validSignedBlockHeaders,
+      final Set<Bytes32> sidecarRootsWithValidKzgProofs) {
     this.spec = spec;
     this.invalidBlockRoots = invalidBlockRoots;
     this.gossipValidationHelper = gossipValidationHelper;
@@ -217,11 +220,16 @@ public class DataColumnSidecarGossipValidator {
 
     this.validInclusionProofInfoSet = validInclusionProofInfoSet;
     this.validSignedBlockHeaders = validSignedBlockHeaders;
+    this.sidecarRootsWithValidKzgProofs = sidecarRootsWithValidKzgProofs;
   }
 
   public SafeFuture<InternalValidationResult> validate(final DataColumnSidecar dataColumnSidecar) {
-
     totalDataColumnSidecarsProcessingRequestsCounter.inc();
+    return revalidate(dataColumnSidecar);
+  }
+
+  public SafeFuture<InternalValidationResult> revalidate(
+      final DataColumnSidecar dataColumnSidecar) {
     final DataColumnSidecarUtil dataColumnSidecarUtil =
         spec.getDataColumnSidecarUtil(dataColumnSidecar.getSlot());
 
@@ -248,6 +256,17 @@ public class DataColumnSidecarGossipValidator {
      * Already done in {@link tech.pegasys.teku.networking.eth2.gossip.topics.topichandlers.DataColumnSidecarTopicHandler.TopicSubnetIdAwareOperationProcessor#process(
      *        DataColumnSidecar, Optional<UInt64>)}
      */
+
+    /*
+     * [REJECT] The block for the sidecar passes validation.
+     * Checked before the timing and block-seen rules, as sidecars failing those can be queued, and
+     * one for a known invalid block should not be.
+     */
+    final Optional<DataColumnSidecarValidationError> maybeBlockValidationError =
+        dataColumnSidecarUtil.validateBlock(dataColumnSidecar, invalidBlockRoots);
+    if (maybeBlockValidationError.isPresent()) {
+      return completedFuture(toInternalValidationResult(maybeBlockValidationError.get()));
+    }
 
     /*
      * [IGNORE] The sidecar is not from a future slot (with a MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance)
@@ -299,30 +318,19 @@ public class DataColumnSidecarGossipValidator {
     if (!dataColumnSidecarUtil.isBlockParentSeen(
         dataColumnSidecar, gossipValidationHelper::isBlockAvailable)) {
       LOG.trace(
-          "Data column sidecar's referenced parent block block has not been seen. Saving for future processing");
+          "Data column sidecar's referenced parent block has not been seen. It will be dropped.");
       return completedFuture(SAVE_FOR_FUTURE);
-    }
-
-    /*
-     * [REJECT] The block for the sidecar passes validation.
-     * Checked before the block-seen rule because invalid blocks are never imported, so they would
-     * otherwise be indistinguishable from unseen blocks.
-     */
-    final Optional<DataColumnSidecarValidationError> maybeBlockValidationError =
-        dataColumnSidecarUtil.validateBlock(dataColumnSidecar, invalidBlockRoots);
-    if (maybeBlockValidationError.isPresent()) {
-      return completedFuture(toInternalValidationResult(maybeBlockValidationError.get()));
     }
 
     /*
      * [IGNORE] A block for the sidecar has been seen (via gossip or non-gossip sources)
      * (MAY be queued until block is retrieved, SHOULD queue at least one sidecar per peer per subnet).
-     * Sidecars are not queued: only accepted sidecars are passed on, so this one is dropped.
+     * Queued by {@link tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarManagerImpl}.
      */
     if (!dataColumnSidecarUtil.isBlockSeen(
         dataColumnSidecar, gossipValidationHelper::isBlockAvailable)) {
       LOG.trace(
-          "Data column sidecar's referenced block has not been seen via a valid signed execution payload bid. Saving for future processing");
+          "Data column sidecar's referenced block has not been seen via a valid signed execution payload bid");
       return completedFuture(SAVE_FOR_FUTURE);
     }
 
@@ -368,12 +376,7 @@ public class DataColumnSidecarGossipValidator {
      * [REJECT] The sidecar is valid as verified by verify_data_column_sidecar(sidecar, bid.blob_kzg_commitments).
      * [REJECT] The sidecar's column data is valid as verified by verify_data_column_sidecar_kzg_proofs(sidecar, bid.blob_kzg_commitments).
      */
-    final MetricsHistogram.Timer kzgVerificationTimer =
-        dataColumnSidecarKzgBatchVerificationTimeSeconds.startTimer();
-    return dataColumnSidecarUtil
-        .validateAndVerifyKzgProofs(
-            dataColumnSidecar, blobKzgCommitmentsProviderSupplier.get()::getBlobKzgCommitments)
-        .whenComplete((result, error) -> kzgVerificationTimer.closeUnchecked().run())
+    return verifyKzgProofsWithMetrics(dataColumnSidecarUtil, dataColumnSidecar)
         .thenCompose(
             maybeKzgProofValidationResult -> {
               if (maybeKzgProofValidationResult.isPresent()) {
@@ -417,6 +420,59 @@ public class DataColumnSidecarGossipValidator {
                     return accept();
                   });
             });
+  }
+
+  /**
+   * Checks a sidecar against its block before the block is imported, so one that doesn't match can
+   * be rejected early.
+   *
+   * @return SAVE_FOR_FUTURE if the block hasn't been received yet
+   */
+  public SafeFuture<InternalValidationResult> validateBeforeBlockImport(
+      final DataColumnSidecar dataColumnSidecar) {
+    final DataColumnSidecarUtil dataColumnSidecarUtil =
+        spec.getDataColumnSidecarUtil(dataColumnSidecar.getSlot());
+    final Optional<DataColumnSidecarValidationError> maybeBlockSlotError =
+        dataColumnSidecarUtil.validateBlockSlot(
+            dataColumnSidecar, blobKzgCommitmentsProviderSupplier.get()::getBlockSlot);
+    if (maybeBlockSlotError.isPresent()) {
+      return completedFuture(toResultBeforeBlockImport(maybeBlockSlotError.get()));
+    }
+    return verifyKzgProofsWithMetrics(dataColumnSidecarUtil, dataColumnSidecar)
+        .thenPeek(
+            maybeError -> {
+              if (maybeError.isEmpty()) {
+                sidecarRootsWithValidKzgProofs.add(dataColumnSidecar.hashTreeRoot());
+              }
+            })
+        .thenApply(
+            maybeError ->
+                maybeError
+                    .map(this::toResultBeforeBlockImport)
+                    .orElse(InternalValidationResult.ACCEPT));
+  }
+
+  private InternalValidationResult toResultBeforeBlockImport(
+      final DataColumnSidecarValidationError error) {
+    return error instanceof DataColumnSidecarValidationError.BadTiming
+        ? SAVE_FOR_FUTURE
+        : toInternalValidationResult(error);
+  }
+
+  private SafeFuture<Optional<DataColumnSidecarValidationError>> verifyKzgProofsWithMetrics(
+      final DataColumnSidecarUtil dataColumnSidecarUtil,
+      final DataColumnSidecar dataColumnSidecar) {
+    // Queued sidecars (Gloas onwards) are validated again once their block is imported.
+    if (!dataColumnSidecarUtil.hasSignedBlockHeader()
+        && sidecarRootsWithValidKzgProofs.contains(dataColumnSidecar.hashTreeRoot())) {
+      return completedFuture(Optional.empty());
+    }
+    final MetricsHistogram.Timer kzgVerificationTimer =
+        dataColumnSidecarKzgBatchVerificationTimeSeconds.startTimer();
+    return dataColumnSidecarUtil
+        .validateAndVerifyKzgProofs(
+            dataColumnSidecar, blobKzgCommitmentsProviderSupplier.get()::getBlobKzgCommitments)
+        .whenComplete((result, error) -> kzgVerificationTimer.closeUnchecked().run());
   }
 
   private InternalValidationResult toInternalValidationResult(

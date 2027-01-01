@@ -14,6 +14,7 @@
 package tech.pegasys.teku.networking.eth2.gossip.topics.topichandlers;
 
 import com.google.common.annotations.VisibleForTesting;
+import io.libp2p.core.PeerId;
 import java.util.Optional;
 import tech.pegasys.teku.infrastructure.async.AsyncRunner;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
@@ -64,7 +65,7 @@ public class DataColumnSidecarTopicHandler {
 
   @VisibleForTesting
   public static class TopicSubnetIdAwareOperationProcessor
-      implements OperationProcessor<DataColumnSidecar> {
+      implements OperationProcessor.WithSender<DataColumnSidecar> {
     private final int subnetId;
     private final OperationProcessor<DataColumnSidecar> delegate;
     private final MiscHelpersFulu miscHelpersFulu;
@@ -79,7 +80,9 @@ public class DataColumnSidecarTopicHandler {
 
     @Override
     public SafeFuture<InternalValidationResult> process(
-        final DataColumnSidecar dataColumnSidecar, final Optional<UInt64> arrivalTimestamp) {
+        final DataColumnSidecar dataColumnSidecar,
+        final Optional<UInt64> arrivalTimestamp,
+        final Optional<PeerId> sender) {
       final int dataColumnSidecarSubnet =
           miscHelpersFulu
               .computeSubnetForDataColumnSidecar(dataColumnSidecar.getIndex())
@@ -90,7 +93,7 @@ public class DataColumnSidecarTopicHandler {
                 "DataColumnSidecar with subnet_id %s does not match the topic subnet_id %d",
                 dataColumnSidecarSubnet, subnetId));
       }
-      return delegate.process(dataColumnSidecar, arrivalTimestamp);
+      return delegate.process(dataColumnSidecar, arrivalTimestamp, sender);
     }
   }
 }

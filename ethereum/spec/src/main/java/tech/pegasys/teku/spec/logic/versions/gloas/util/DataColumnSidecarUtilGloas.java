@@ -125,8 +125,7 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
   /**
    * Check if the referenced block has been seen. Gossip rule: [IGNORE] A block for the sidecar has
    * been seen (via gossip or non-gossip sources). If not yet seen, a client MAY queue the sidecar
-   * until the block is retrieved, and SHOULD queue at least one sidecar per peer per subnet. Teku
-   * does not queue: the sidecar is dropped.
+   * until the block is retrieved, and SHOULD queue at least one sidecar per peer per subnet.
    *
    * @param dataColumnSidecar the data column sidecar to validate
    * @param isBlockRootSeen function to check if a block root has been seen

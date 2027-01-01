@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.networking.eth2.gossip.topics;
 
+import io.libp2p.core.PeerId;
 import java.util.Optional;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -31,6 +32,29 @@ public interface OperationProcessor<T> {
    * @return result of operation validation
    */
   SafeFuture<InternalValidationResult> process(T operation, Optional<UInt64> arrivalTimestamp);
+
+  /**
+   * Process operation from a known peer. The peer is ignored unless the processor is {@link
+   * WithSender}.
+   */
+  default SafeFuture<InternalValidationResult> process(
+      final T operation, final Optional<UInt64> arrivalTimestamp, final Optional<PeerId> sender) {
+    return process(operation, arrivalTimestamp);
+  }
+
+  /** An {@link OperationProcessor} that needs to know which peer sent the operation. */
+  @FunctionalInterface
+  interface WithSender<T> extends OperationProcessor<T> {
+    @Override
+    SafeFuture<InternalValidationResult> process(
+        T operation, Optional<UInt64> arrivalTimestamp, Optional<PeerId> sender);
+
+    @Override
+    default SafeFuture<InternalValidationResult> process(
+        final T operation, final Optional<UInt64> arrivalTimestamp) {
+      return process(operation, arrivalTimestamp, Optional.empty());
+    }
+  }
 
   OperationProcessor<?> NOOP =
       (__, ___) -> SafeFuture.completedFuture(InternalValidationResult.ACCEPT);

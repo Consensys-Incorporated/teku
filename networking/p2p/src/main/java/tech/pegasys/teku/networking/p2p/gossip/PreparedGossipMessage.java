@@ -13,6 +13,7 @@
 
 package tech.pegasys.teku.networking.p2p.gossip;
 
+import io.libp2p.core.PeerId;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -49,6 +50,14 @@ public interface PreparedGossipMessage {
   Bytes getOriginalMessage();
 
   Optional<UInt64> getArrivalTimestamp();
+
+  /** Returns the peer that sent this message, or empty if it wasn't received from a peer. */
+  default Optional<PeerId> getSender() {
+    return Optional.empty();
+  }
+
+  /** Does nothing by default, for implementations that don't keep the sender. */
+  default void setSender(final PeerId sender) {}
 
   /**
    * The first {@link #MAX_LENGTH} bytes of a decoded message and the size of the whole decoded

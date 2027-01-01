@@ -121,6 +121,20 @@ class GossipSeenCacheTest {
     assertThat(listener.seen).isEmpty();
   }
 
+  @Test
+  void recordsTheSenderBeforeTheMessageIsHandled() throws Exception {
+    final List<Optional<PeerId>> senders = new CopyOnWriteArrayList<>();
+    router.initHandler(
+        msg -> {
+          senders.add(((PreparedPubsubMessage) msg).getPreparedMessage().getSender());
+          return CompletableFuture.completedFuture(ValidationResult.Valid);
+        });
+
+    receive(message(Bytes.fromHexString("0x0102030405")));
+
+    waitFor(() -> assertThat(senders).containsExactly(Optional.of(peerId)));
+  }
+
   private static Rpc.Message message(final Bytes payload) {
     return Rpc.Message.newBuilder()
         .addTopicIDs(TOPIC)
@@ -147,6 +161,8 @@ class GossipSeenCacheTest {
         final Bytes payload, final Optional<UInt64> arrivalTimestamp) {
       final Bytes32 messageId = Bytes32.leftPad(Bytes.ofUnsignedInt(nextId.incrementAndGet()));
       return new PreparedGossipMessage() {
+        private Optional<PeerId> sender = Optional.empty();
+
         @Override
         public Bytes getMessageId() {
           return messageId;
@@ -165,6 +181,16 @@ class GossipSeenCacheTest {
         @Override
         public Optional<UInt64> getArrivalTimestamp() {
           return arrivalTimestamp;
+        }
+
+        @Override
+        public Optional<PeerId> getSender() {
+          return sender;
+        }
+
+        @Override
+        public void setSender(final PeerId sender) {
+          this.sender = Optional.of(sender);
         }
       };
     }

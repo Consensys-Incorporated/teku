@@ -16,6 +16,7 @@ package tech.pegasys.teku.networking.eth2.gossip.topics;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -70,7 +71,8 @@ public class Eth2TopicHandlerTest {
   private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
 
   @SuppressWarnings("unchecked")
-  private final OperationProcessor<SignedBeaconBlock> processor = mock(OperationProcessor.class);
+  private final OperationProcessor<SignedBeaconBlock> processor =
+      mock(OperationProcessor.class, CALLS_REAL_METHODS);
 
   @BeforeEach
   public void setup() {

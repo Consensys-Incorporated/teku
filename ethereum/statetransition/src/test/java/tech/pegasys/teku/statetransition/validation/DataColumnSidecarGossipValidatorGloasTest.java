@@ -17,12 +17,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.SAVE_FOR_FUTURE;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ignore;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.reject;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -145,6 +147,95 @@ public class DataColumnSidecarGossipValidatorGloasTest
 
     SafeFutureAssert.assertThatSafeFuture(
             dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
+        .isCompletedWithValue(reject("Invalid DataColumnSidecar"));
+  }
+
+  @Test
+  void validateBeforeBlockImport_shouldAcceptMatchingSidecarWithoutTrackingIt() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.of(slot));
+
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+    assertThat(dataColumnSidecarGossipValidator.getReceivedValidDataColumnSidecarInfoSet())
+        .isEmpty();
+  }
+
+  @Test
+  void shouldCountSidecarOnceWhenItWaitsForItsBlock() {
+    when(gossipValidationHelper.isBlockAvailable(beaconBlockRoot)).thenReturn(false);
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.empty());
+    assertThat(dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
+        .isCompletedWithValue(SAVE_FOR_FUTURE);
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValue(SAVE_FOR_FUTURE);
+
+    when(gossipValidationHelper.isBlockAvailable(beaconBlockRoot)).thenReturn(true);
+    assertThat(dataColumnSidecarGossipValidator.revalidate(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+
+    assertValidationMetrics(
+        Map.of(ValidationResultCode.ACCEPT, 1, ValidationResultCode.SAVE_FOR_FUTURE, 0));
+  }
+
+  @Test
+  void shouldNotVerifyKzgProofsAgainAfterBlockImport() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.of(slot));
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+
+    assertThat(dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+    verify(blobKzgCommitmentsProvider, times(1)).getBlobKzgCommitments(dataColumnSidecar);
+  }
+
+  @Test
+  void shouldVerifyKzgProofsOfDifferentSidecarForSameColumn() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.of(slot));
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isAccept);
+
+    final DataColumnSidecar differentSidecar =
+        dataStructureUtil.new RandomDataColumnSidecarBuilder()
+            .slot(slot)
+            .index(index)
+            .beaconBlockRoot(beaconBlockRoot)
+            .build();
+    assertThat(differentSidecar).isNotEqualTo(dataColumnSidecar);
+    when(blobKzgCommitmentsProvider.getBlobKzgCommitments(differentSidecar))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                Optional.of(createCommitments(differentSidecar.getColumn().size() - 1))));
+
+    assertThat(dataColumnSidecarGossipValidator.validate(differentSidecar))
+        .isCompletedWithValue(reject("Invalid DataColumnSidecar"));
+  }
+
+  @Test
+  void validateBeforeBlockImport_shouldSaveForFutureWhenBlockIsNotReceived() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.empty());
+
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValue(SAVE_FOR_FUTURE);
+  }
+
+  @Test
+  void validateBeforeBlockImport_shouldRejectWhenSlotDoesNotMatchBlock() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot))
+        .thenReturn(Optional.of(slot.plus(1)));
+
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
+        .isCompletedWithValueMatching(InternalValidationResult::isReject);
+  }
+
+  @Test
+  void validateBeforeBlockImport_shouldRejectWhenCommitmentsDoNotMatchBlock() {
+    when(blobKzgCommitmentsProvider.getBlockSlot(beaconBlockRoot)).thenReturn(Optional.of(slot));
+    when(blobKzgCommitmentsProvider.getBlobKzgCommitments(dataColumnSidecar))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                Optional.of(createCommitments(dataColumnSidecar.getColumn().size() - 1))));
+
+    assertThat(dataColumnSidecarGossipValidator.validateBeforeBlockImport(dataColumnSidecar))
         .isCompletedWithValue(reject("Invalid DataColumnSidecar"));
   }
 
@@ -328,14 +419,15 @@ public class DataColumnSidecarGossipValidatorGloasTest
   }
 
   @Test
-  void shouldNotRejectFutureSlotSidecarForKnownInvalidBlock() {
-    // the future slot check comes before the invalid block check
+  void shouldRejectFutureSlotSidecarForKnownInvalidBlock() {
     when(gossipValidationHelper.isSlotFromFuture(slot)).thenReturn(true);
     invalidBlocks.put(beaconBlockRoot, BlockImportResult.FAILED_INVALID_ANCESTRY);
 
     SafeFutureAssert.assertThatSafeFuture(
             dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
-        .isCompletedWithValue(SAVE_FOR_FUTURE);
+        .isCompletedWithValue(
+            reject(
+                "DataColumnSidecar's beacon_block_root %s is an invalid block", beaconBlockRoot));
   }
 
   @Test

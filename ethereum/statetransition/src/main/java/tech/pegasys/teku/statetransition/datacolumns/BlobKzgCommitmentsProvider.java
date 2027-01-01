@@ -73,6 +73,10 @@ public class BlobKzgCommitmentsProvider
                     block.getRoot(), new BlobKzgCommitmentsEntry(block.getSlot(), commitments)));
   }
 
+  public Optional<UInt64> getBlockSlot(final Bytes32 blockRoot) {
+    return Optional.ofNullable(commitmentsByRoot.get(blockRoot)).map(BlobKzgCommitmentsEntry::slot);
+  }
+
   public SafeFuture<Optional<SszList<SszKZGCommitment>>> getBlobKzgCommitments(
       final DataColumnSidecar dataColumnSidecar) {
     return spec.getDataColumnSidecarUtil(dataColumnSidecar.getSlot())

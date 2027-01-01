@@ -156,7 +156,9 @@ public class LibP2PGossipNetworkBuilder {
           return new PreparedPubsubMessage(msg, preparedMessage);
         });
     builder.setMessageValidator(STRICT_FIELDS_VALIDATOR);
-    return builder.build();
+    final GossipRouter router = builder.build();
+    router.getEventBroadcaster().getListeners().add(new GossipSenderListener());
+    return router;
   }
 
   protected Gossip createGossip(final GossipRouter router, final boolean gossipLogsEnabled) {

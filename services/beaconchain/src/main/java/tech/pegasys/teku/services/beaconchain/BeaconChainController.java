@@ -109,6 +109,7 @@ import tech.pegasys.teku.networking.eth2.gossip.subnets.DataColumnSidecarSubnetB
 import tech.pegasys.teku.networking.eth2.gossip.subnets.NodeBasedStableSubnetSubscriber;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.StableSubnetSubscriber;
 import tech.pegasys.teku.networking.eth2.gossip.subnets.SyncCommitteeSubscriptionManager;
+import tech.pegasys.teku.networking.eth2.gossip.topics.OperationProcessor;
 import tech.pegasys.teku.networking.eth2.mock.NoOpEth2P2PNetwork;
 import tech.pegasys.teku.networking.eth2.peers.DataColumnPeerManagerImpl;
 import tech.pegasys.teku.networking.eth2.peers.MetadataDasPeerCustodyTracker;
@@ -131,6 +132,7 @@ import tech.pegasys.teku.spec.config.SpecConfig;
 import tech.pegasys.teku.spec.config.SpecConfigDeneb;
 import tech.pegasys.teku.spec.config.SpecConfigFulu;
 import tech.pegasys.teku.spec.datastructures.attestation.ValidatableAttestation;
+import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.datastructures.blobs.versions.deneb.BlobSidecar;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.datastructures.blocks.blockbody.BeaconBlockBodySchema;
@@ -200,6 +202,7 @@ import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarManagerImp
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarRecoveringCustody;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarRecoveringCustodyImpl;
 import tech.pegasys.teku.statetransition.datacolumns.MinCustodyPeriodSlotCalculator;
+import tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool;
 import tech.pegasys.teku.statetransition.datacolumns.db.DataColumnSidecarDB;
 import tech.pegasys.teku.statetransition.datacolumns.db.DataColumnSidecarDbAccessor;
 import tech.pegasys.teku.statetransition.datacolumns.log.gossip.DasGossipBatchLogger;
@@ -1014,9 +1017,23 @@ public class BeaconChainController extends Service implements BeaconChainControl
               () -> blobKzgCommitmentsProvider,
               metricsSystem,
               timeProvider);
-      dataColumnSidecarManager =
+      final PendingDataColumnSidecarPool pendingDataColumnSidecars =
+          poolFactory.createPendingDataColumnSidecarPool(spec);
+      final DataColumnSidecarManagerImpl dataColumnSidecarManagerImpl =
           new DataColumnSidecarManagerImpl(
-              dataColumnSidecarGossipValidator, dasGossipLogger, metricsSystem, timeProvider);
+              spec,
+              dataColumnSidecarGossipValidator,
+              gossipValidationHelper,
+              () -> blobKzgCommitmentsProvider,
+              pendingDataColumnSidecars,
+              dasAsyncRunner,
+              dasGossipLogger,
+              metricsSystem,
+              timeProvider);
+      eventChannels
+          .subscribe(SlotEventsChannel.class, pendingDataColumnSidecars)
+          .subscribe(ReceivedBlockEventsChannel.class, dataColumnSidecarManagerImpl);
+      dataColumnSidecarManager = dataColumnSidecarManagerImpl;
     } else {
       dataColumnSidecarManager = DataColumnSidecarManager.NOOP;
     }
@@ -2273,7 +2290,8 @@ public class BeaconChainController extends Service implements BeaconChainControl
             .gossipedBlockProcessor(blockManager::validateAndImportBlock)
             .gossipedBlobSidecarProcessor(blobSidecarManager::validateAndPrepareForBlockImport)
             .gossipedDataColumnSidecarOperationProcessor(
-                dataColumnSidecarManager::onDataColumnSidecarGossip)
+                (OperationProcessor.WithSender<DataColumnSidecar>)
+                    dataColumnSidecarManager::onDataColumnSidecarGossip)
             .gossipedExecutionProofOperationProcessor(
                 executionProofManager::onReceivedExecutionProofGossip)
             .gossipedAttestationProcessor(attestationManager::addAttestation)
