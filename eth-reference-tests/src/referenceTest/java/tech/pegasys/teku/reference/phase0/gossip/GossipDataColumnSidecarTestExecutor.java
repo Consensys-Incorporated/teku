@@ -111,6 +111,7 @@ public class GossipDataColumnSidecarTestExecutor implements TestExecutor {
         assertThat(importResult.isSuccessful())
             .describedAs("Expected setup block %s to import successfully", blockEntry.getBlock())
             .isTrue();
+        ctx.recordImportedBlock(block);
       }
     }
 
@@ -183,7 +184,18 @@ public class GossipDataColumnSidecarTestExecutor implements TestExecutor {
           safeJoin(processor.process(dataColumnSidecar, Optional.empty()));
 
       GossipTestContext.assertValidationResult(
-          "data column sidecar " + message.getMessage(), message.getExpected(), result);
+          "data column sidecar " + message.getMessage(),
+          // Sidecars have no block header, and so no parent root, since Gloas
+          dataColumnSidecar
+              .getMaybeSignedBlockHeader()
+              .map(
+                  header ->
+                      ctx.getExpectedResultForParent(
+                          message.getExpected(),
+                          message.getReason(),
+                          header.getMessage().getParentRoot()))
+              .orElse(message.getExpected()),
+          result);
     }
   }
 
@@ -257,6 +269,10 @@ public class GossipDataColumnSidecarTestExecutor implements TestExecutor {
 
       @JsonProperty(value = "reason", required = false)
       private String reason;
+
+      public String getReason() {
+        return reason;
+      }
 
       public Integer getSubnetId() {
         return subnetId;

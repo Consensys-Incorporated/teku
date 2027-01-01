@@ -98,7 +98,10 @@ public class GossipBeaconAttestationTestExecutor implements TestExecutor {
             spec,
             state,
             blocks.stream()
-                .filter(blockEntryAndBlock -> !blockEntryAndBlock.blockEntry().isFailed())
+                .filter(
+                    blockEntryAndBlock ->
+                        !blockEntryAndBlock.blockEntry().isFailed()
+                            && !blockEntryAndBlock.blockEntry().isPending())
                 .map(BlockEntryAndBlock::block)
                 .toList());
 
@@ -121,6 +124,10 @@ public class GossipBeaconAttestationTestExecutor implements TestExecutor {
         // Don't import it — a NOOP BLS verifier would accept it despite the bad signature.
         invalidBlockRoots.put(
             block.getRoot(), BlockImportResult.FAILED_DESCENDANT_OF_INVALID_BLOCK);
+        continue;
+      }
+      if (blockEntry.isPending()) {
+        // A pending block has been seen but not imported, so fork choice must not know it.
         continue;
       }
       if (!block.getRoot().equals(ctx.anchorPoint.getRoot())) {
@@ -317,6 +324,9 @@ public class GossipBeaconAttestationTestExecutor implements TestExecutor {
       @JsonProperty(value = "failed", required = false, defaultValue = "false")
       private boolean failed;
 
+      @JsonProperty(value = "pending", required = false, defaultValue = "false")
+      private boolean pending;
+
       @JsonProperty(value = "payload_status", required = false)
       private FixturePayloadStatus payloadStatus;
 
@@ -331,6 +341,10 @@ public class GossipBeaconAttestationTestExecutor implements TestExecutor {
 
       public boolean isFailed() {
         return failed;
+      }
+
+      public boolean isPending() {
+        return pending;
       }
 
       public Optional<FixturePayloadStatus> getPayloadStatus() {

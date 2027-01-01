@@ -16,12 +16,15 @@ package tech.pegasys.teku.services.beaconchain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static tech.pegasys.teku.infrastructure.async.SafeFutureAssert.assertThatSafeFuture;
+import static tech.pegasys.teku.storage.client.RecentChainDataTestUtil.storeTimeProvider;
 
 import io.libp2p.core.crypto.KeyKt;
 import io.libp2p.core.crypto.KeyType;
@@ -29,17 +32,22 @@ import io.libp2p.core.crypto.PrivKey;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.units.bigints.UInt256;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.events.ChannelExceptionHandler;
 import tech.pegasys.teku.infrastructure.events.EventChannels;
 import tech.pegasys.teku.infrastructure.exceptions.InvalidConfigurationException;
+import tech.pegasys.teku.infrastructure.metrics.MetricsConfig;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
+import tech.pegasys.teku.infrastructure.ssz.SszList;
 import tech.pegasys.teku.infrastructure.time.TimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.networking.eth2.P2PConfig;
@@ -49,14 +57,28 @@ import tech.pegasys.teku.networks.Eth2NetworkConfiguration;
 import tech.pegasys.teku.spec.Spec;
 import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
+import tech.pegasys.teku.spec.datastructures.blocks.SignedBlockAndState;
 import tech.pegasys.teku.spec.datastructures.state.Checkpoint;
+import tech.pegasys.teku.spec.datastructures.type.SszKZGCommitment;
+import tech.pegasys.teku.spec.generator.ChainBuilder.BlockOptions;
+import tech.pegasys.teku.spec.logic.common.statetransition.results.BlockImportResult;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
+import tech.pegasys.teku.statetransition.block.BlockImporter;
+import tech.pegasys.teku.statetransition.block.ReceivedBlockEventsChannel;
+import tech.pegasys.teku.statetransition.datacolumns.BlobKzgCommitmentsProvider;
+import tech.pegasys.teku.statetransition.datacolumns.DataAvailabilitySampler;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarArchiveReconstructor;
 import tech.pegasys.teku.statetransition.forkchoice.ProposersDataManager;
 import tech.pegasys.teku.statetransition.lightclient.LightClientServerService;
+import tech.pegasys.teku.statetransition.util.PoolFactory;
+import tech.pegasys.teku.statetransition.validation.AttesterSlashingRejection;
+import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
+import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
 import tech.pegasys.teku.storage.client.ChainHead;
 import tech.pegasys.teku.storage.client.CombinedChainDataClient;
 import tech.pegasys.teku.storage.client.RecentChainData;
+import tech.pegasys.teku.storage.storageSystem.InMemoryStorageSystemBuilder;
+import tech.pegasys.teku.storage.storageSystem.StorageSystem;
 import tech.pegasys.teku.storage.store.KeyValueStore;
 import tech.pegasys.teku.storage.store.MemKeyValueStore;
 import tech.pegasys.teku.storage.store.UpdatableStore;
@@ -283,6 +305,70 @@ class BeaconChainControllerTest {
         .isInstanceOf(InvalidConfigurationException.class)
         .hasMessageContaining("secp256k1")
         .hasMessageContaining("ECDSA");
+  }
+
+  @ParameterizedTest(name = "parent block imported: {0}")
+  @ValueSource(booleans = {false, true})
+  void initBlockManager_shouldProvideCommitmentsOfBlockWaitingForItsParent(
+      final boolean isParentBlockImported) {
+    final Spec spec = TestSpecFactory.createMinimalGloas();
+    final StubMetricsSystem metricsSystem = new StubMetricsSystem();
+    final StorageSystem storageSystem = InMemoryStorageSystemBuilder.buildDefault(spec);
+    storageSystem.chainUpdater().initializeGenesis();
+    final SignedBlockAndState parent = storageSystem.chainBuilder().generateBlockAtSlot(1);
+    if (isParentBlockImported) {
+      // only the block, so its child still waits for the execution payload
+      storageSystem.chainUpdater().saveBlock(parent);
+    }
+    final SignedBeaconBlock block =
+        storageSystem
+            .chainBuilder()
+            .generateBlockAtSlot(
+                2,
+                BlockOptions.create()
+                    .setKzgCommitments(new DataStructureUtil(spec).randomBlobKzgCommitments(3)))
+            .getBlock();
+    final SszList<SszKZGCommitment> commitments =
+        block.getMessage().getBody().getOptionalBlobKzgCommitments().orElseThrow();
+    assertThat(commitments).hasSize(3);
+    storageSystem.chainUpdater().setCurrentSlot(block.getSlot());
+
+    final BeaconChainController controller = createController(spec);
+    controller.recentChainData = storageSystem.recentChainData();
+    controller.beaconConfig = mock(BeaconChainConfiguration.class);
+    when(controller.beaconConfig.attesterSlashingRejection())
+        .thenReturn(AttesterSlashingRejection.ENABLED);
+    when(controller.beaconConfig.getMetricsConfig()).thenReturn(MetricsConfig.builder().build());
+    controller.metricsSystem = metricsSystem;
+    controller.timeProvider = storeTimeProvider(storageSystem.recentChainData());
+    controller.poolFactory = new PoolFactory(metricsSystem);
+    controller.eventChannels =
+        EventChannels.createSyncChannels(ChannelExceptionHandler.THROWING_HANDLER, metricsSystem);
+    controller.receivedBlockEventsChannelPublisher = mock(ReceivedBlockEventsChannel.class);
+    controller.gossipValidationHelper =
+        new GossipValidationHelper(
+            spec, controller.timeProvider, storageSystem.recentChainData(), metricsSystem);
+    controller.dataAvailabilitySampler = DataAvailabilitySampler.NOOP;
+    controller.pendingBlockPool = controller.poolFactory.createPendingBlockPool(spec);
+    controller.invalidBlockRoots = new HashMap<>();
+    controller.blobKzgCommitmentsProvider =
+        new BlobKzgCommitmentsProvider(spec, storageSystem.combinedChainDataClient(), 128);
+    controller.blockImporter = mock(BlockImporter.class);
+    when(controller.blockImporter.importBlock(eq(block), any(), any()))
+        .thenReturn(
+            SafeFuture.completedFuture(
+                isParentBlockImported
+                    ? BlockImportResult.FAILED_UNKNOWN_PARENT_EXECUTION_PAYLOAD
+                    : BlockImportResult.FAILED_UNKNOWN_PARENT));
+
+    controller.initBlockManager();
+
+    assertThatSafeFuture(controller.blockManager.validateAndImportBlock(block, Optional.empty()))
+        .isCompletedWithValue(InternalValidationResult.SAVE_FOR_FUTURE);
+    assertThat(controller.pendingBlockPool.contains(block)).isTrue();
+    assertThatSafeFuture(
+            controller.blobKzgCommitmentsProvider.getBlobKzgCommitments(block.getRoot()))
+        .isCompletedWithOptionalContaining(commitments);
   }
 
   private Spec createFuluSpecWithRetentionPeriod(

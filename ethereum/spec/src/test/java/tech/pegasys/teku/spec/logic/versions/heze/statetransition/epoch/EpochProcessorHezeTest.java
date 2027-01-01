@@ -153,6 +153,33 @@ class EpochProcessorHezeTest {
   }
 
   @Test
+  void applyPendingDeposits_shouldOnlySkipBlsDepositsProcessedSinceTheHezeFork() {
+    final UInt64 hezeForkEpoch = UInt64.ONE;
+    final Spec transitionSpec = TestSpecFactory.createMinimalWithHezeForkEpoch(hezeForkEpoch);
+    final EpochProcessor hezeEpochProcessor =
+        transitionSpec.atEpoch(hezeForkEpoch).getEpochProcessor();
+    final UInt64 forkSlot = transitionSpec.computeStartSlotAtEpoch(hezeForkEpoch);
+    final PendingDeposit preForkDeposit =
+        signedDeposit(dataStructureUtil.randomBlsWithdrawalCredentials(), forkSlot.minus(1));
+    final PendingDeposit forkSlotDeposit =
+        signedDeposit(dataStructureUtil.randomBlsWithdrawalCredentials(), forkSlot);
+    final BeaconState preState = activeState();
+
+    final BeaconState postState =
+        preState.updated(
+            state -> {
+              hezeEpochProcessor.applyPendingDeposits(state, preForkDeposit);
+              hezeEpochProcessor.applyPendingDeposits(state, forkSlotDeposit);
+            });
+
+    final int newValidatorIndex = preState.getValidators().size();
+    assertThat(postState.getValidators().size()).isEqualTo(newValidatorIndex + 1);
+    assertThat(postState.getValidators().get(newValidatorIndex).getPublicKey())
+        .isEqualTo(preForkDeposit.getPublicKey());
+    assertThat(postState.getBalances().getElement(newValidatorIndex)).isEqualTo(DEPOSIT_AMOUNT);
+  }
+
+  @Test
   void applyPendingDeposits_gloasShouldStillCreateNewValidatorWithBlsCredentials() {
     final Spec gloasSpec = TestSpecFactory.createMinimalGloas();
     final DataStructureUtil gloasDataStructureUtil = new DataStructureUtil(gloasSpec);
@@ -185,6 +212,19 @@ class EpochProcessorHezeTest {
     return signedDeposit(dataStructureUtil.randomKeyPair(), withdrawalCredentials);
   }
 
+  private PendingDeposit signedDeposit(final Bytes32 withdrawalCredentials, final UInt64 slot) {
+    final DepositData depositData =
+        new DepositGenerator(spec)
+            .createDepositData(
+                dataStructureUtil.randomKeyPair(), DEPOSIT_AMOUNT, withdrawalCredentials);
+    return pendingDeposit(
+        depositData.getPubkey(),
+        depositData.getWithdrawalCredentials(),
+        depositData.getAmount(),
+        depositData.getSignature(),
+        slot);
+  }
+
   private PendingDeposit signedDeposit(
       final BLSKeyPair keyPair, final Bytes32 withdrawalCredentials) {
     return toPendingDeposit(
@@ -212,6 +252,15 @@ class EpochProcessorHezeTest {
       final Bytes32 withdrawalCredentials,
       final UInt64 amount,
       final BLSSignature signature) {
+    return pendingDeposit(publicKey, withdrawalCredentials, amount, signature, UInt64.ZERO);
+  }
+
+  private PendingDeposit pendingDeposit(
+      final BLSPublicKey publicKey,
+      final Bytes32 withdrawalCredentials,
+      final UInt64 amount,
+      final BLSSignature signature,
+      final UInt64 slot) {
     return SchemaDefinitionsElectra.required(spec.getGenesisSchemaDefinitions())
         .getPendingDepositSchema()
         .create(
@@ -219,7 +268,7 @@ class EpochProcessorHezeTest {
             SszBytes32.of(withdrawalCredentials),
             SszUInt64.of(amount),
             new SszSignature(signature),
-            SszUInt64.ZERO);
+            SszUInt64.of(slot));
   }
 
   private BeaconState activeState() {

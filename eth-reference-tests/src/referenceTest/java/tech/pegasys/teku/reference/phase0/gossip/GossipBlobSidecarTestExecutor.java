@@ -108,6 +108,7 @@ public class GossipBlobSidecarTestExecutor implements TestExecutor {
         assertThat(importResult.isSuccessful())
             .describedAs("Expected setup block %s to import successfully", blockEntry.getBlock())
             .isTrue();
+        ctx.recordImportedBlock(block);
       }
     }
 
@@ -181,7 +182,12 @@ public class GossipBlobSidecarTestExecutor implements TestExecutor {
           safeJoin(processor.process(blobSidecar, Optional.empty()));
 
       GossipTestContext.assertValidationResult(
-          "blob sidecar " + message.getMessage(), message.getExpected(), result);
+          "blob sidecar " + message.getMessage(),
+          ctx.getExpectedResultForParent(
+              message.getExpected(),
+              message.getReason(),
+              blobSidecar.getSignedBeaconBlockHeader().getMessage().getParentRoot()),
+          result);
     }
   }
 
@@ -255,6 +261,10 @@ public class GossipBlobSidecarTestExecutor implements TestExecutor {
 
       @JsonProperty(value = "reason", required = false)
       private String reason;
+
+      public String getReason() {
+        return reason;
+      }
 
       public Integer getSubnetId() {
         return subnetId;

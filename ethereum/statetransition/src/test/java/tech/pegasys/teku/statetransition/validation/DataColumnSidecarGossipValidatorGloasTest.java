@@ -21,6 +21,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.SAVE_FOR_FUTURE;
+import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.ignore;
 import static tech.pegasys.teku.statetransition.validation.InternalValidationResult.reject;
 
 import java.util.Map;
@@ -249,6 +250,17 @@ public class DataColumnSidecarGossipValidatorGloasTest
     SafeFutureAssert.assertThatSafeFuture(
             dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
         .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+  }
+
+  @Test
+  void shouldIgnoreWhenSlotAlreadyFinalized() {
+    when(gossipValidationHelper.isSlotFinalized(slot)).thenReturn(true);
+
+    SafeFutureAssert.assertThatSafeFuture(
+            dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
+        .isCompletedWithValue(
+            ignore(
+                "DataColumnSidecar slot %s is too old (slot already finalized). Ignoring", slot));
   }
 
   @Test

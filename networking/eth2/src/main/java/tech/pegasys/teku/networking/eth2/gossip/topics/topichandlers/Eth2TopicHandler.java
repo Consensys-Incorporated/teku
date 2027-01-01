@@ -192,9 +192,13 @@ public class Eth2TopicHandler<MessageT extends SszData> implements TopicHandler 
             () -> {
               final MessageT deserialized = deserialize(message);
               if (!forkValidator.isValid(deserialized)) {
-                return SafeFuture.completedFuture(
-                    GossipSubValidationUtil.fromInternalValidationResult(
-                        InternalValidationResult.reject("Incorrect spec milestone")));
+                // Not rejected: around a fork honest peers can send these too, e.g. late votes from
+                // before it on the new topic. At any other time they are too old or too early,
+                // which is ignored for messages of the topic's own fork as well.
+                LOG.debug(
+                    "Ignoring message for topic {} because it belongs to another fork",
+                    this::getTopic);
+                return SafeFuture.completedFuture(ValidationResult.Ignore);
               }
               return processor
                   .process(deserialized, message.getArrivalTimestamp(), message.getSender())

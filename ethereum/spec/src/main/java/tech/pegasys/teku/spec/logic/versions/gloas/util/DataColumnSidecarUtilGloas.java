@@ -85,13 +85,6 @@ public class DataColumnSidecarUtilGloas implements DataColumnSidecarUtil {
   }
 
   @Override
-  public Optional<DataColumnSidecarValidationError> performSlotFinalizationValidation(
-      final DataColumnSidecar dataColumnSidecar, final Predicate<UInt64> isSlotFinalized) {
-    // Non applicable for Gloas
-    return Optional.empty();
-  }
-
-  @Override
   public boolean isBlockParentSeen(
       final DataColumnSidecar dataColumnSidecar, final Function<Bytes32, Boolean> isBlockRootSeen) {
     // Not applicable to Gloas as sidecars don't contain block headers with parent references.

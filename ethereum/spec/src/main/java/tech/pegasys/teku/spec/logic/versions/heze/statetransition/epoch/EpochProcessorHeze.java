@@ -59,16 +59,24 @@ public class EpochProcessorHeze extends EpochProcessorGloas {
    * apply_pending_deposit
    *
    * <p>EIP-8365: deposits that would create a new validator with BLS withdrawal credentials are
-   * skipped without a refund, including deposits submitted before Heze. Top-ups to existing
+   * skipped without a refund. Deposits processed before Heze are exempt, so the outcome of a
+   * deposit does not depend on whether it is applied before or after the fork. Top-ups to existing
    * validators are unaffected.
    */
   @Override
   public void applyPendingDeposits(final MutableBeaconState state, final PendingDeposit deposit) {
-    if (validatorsUtil.getValidatorIndex(state, deposit.getPublicKey()).isEmpty()
-        && hasBlsWithdrawalCredentials(deposit)) {
+    if (hasBlsWithdrawalCredentials(deposit)
+        && !isProcessedBeforeHeze(deposit)
+        && validatorsUtil.getValidatorIndex(state, deposit.getPublicKey()).isEmpty()) {
       return;
     }
     super.applyPendingDeposits(state, deposit);
+  }
+
+  private boolean isProcessedBeforeHeze(final PendingDeposit deposit) {
+    return miscHelpers
+        .computeEpochAtSlot(deposit.getSlot())
+        .isLessThan(specConfig.getHezeForkEpoch());
   }
 
   private boolean hasBlsWithdrawalCredentials(final PendingDeposit deposit) {
