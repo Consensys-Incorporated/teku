@@ -6460,11 +6460,15 @@
     - file: ethereum/spec/src/main/java/tech/pegasys/teku/spec/logic/common/util/SyncCommitteeUtil.java
       search: public Bytes getSyncAggregatorSelectionDataSigningRoot(
   spec: |
-    <spec fn="get_sync_committee_selection_proof" fork="altair" hash="7e3c59ba">
+    <spec fn="get_sync_committee_selection_proof" fork="altair" hash="35428410">
     def get_sync_committee_selection_proof(
         state: BeaconState, slot: Slot, subcommittee_index: Uint64, privkey: int
     ) -> BLSSignature:
-        domain = get_domain(state, DOMAIN_SYNC_COMMITTEE_SELECTION_PROOF, compute_epoch_at_slot(slot))
+        domain = compute_domain(
+            DOMAIN_SYNC_COMMITTEE_SELECTION_PROOF,
+            compute_fork_version(compute_epoch_at_slot(slot)),
+            state.genesis_validators_root,
+        )
         signing_data = SyncAggregatorSelectionData(
             slot=slot,
             subcommittee_index=subcommittee_index,
@@ -16649,7 +16653,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/validation/DataColumnSidecarGossipValidator.java
       search: public SafeFuture<InternalValidationResult> validate(
   spec: |
-    <spec fn="validate_data_column_sidecar_gossip" fork="gloas" hash="f97ff102">
+    <spec fn="validate_data_column_sidecar_gossip" fork="gloas" hash="2b0d9f85">
     def validate_data_column_sidecar_gossip(
         seen: Seen,
         store: Store,
@@ -16674,6 +16678,11 @@
         # (MAY be queued for processing at the appropriate slot)
         if is_future_slot(store, sidecar.slot, current_time_ms):
             raise GossipIgnore("sidecar is from a future slot")
+
+        # [IGNORE] The sidecar is from a slot greater than the latest finalized slot
+        finalized_slot = compute_start_slot_at_epoch(store.finalized_checkpoint.epoch)
+        if sidecar.slot <= finalized_slot:
+            raise GossipIgnore("sidecar is not from a slot greater than the latest finalized slot")
 
         # [IGNORE] A block for the sidecar has been seen (via gossip or non-gossip sources)
         # (MAY be queued until block is retrieved)
@@ -17465,7 +17474,7 @@
 - name: validate_partial_data_column_sidecar_gossip#gloas
   sources: []
   spec: |
-    <spec fn="validate_partial_data_column_sidecar_gossip" fork="gloas" hash="87c056d0">
+    <spec fn="validate_partial_data_column_sidecar_gossip" fork="gloas" hash="5d3fb9bd">
     def validate_partial_data_column_sidecar_gossip(
         # [Modified in Gloas:EIP7732]
         # Removed `seen`
@@ -17494,6 +17503,12 @@
         # [REJECT] The proof count equals the number of set bits in the bitmap
         if len(sidecar.kzg_proofs) != num_cells_present:
             raise GossipReject("number of proofs does not match number of set bits")
+
+        # [Modified in Gloas:EIP7732]
+        # [IGNORE] The group ID is from a slot greater than the latest finalized slot
+        finalized_slot = compute_start_slot_at_epoch(store.finalized_checkpoint.epoch)
+        if group_id.slot <= finalized_slot:
+            raise GossipIgnore("group id is not from a slot greater than the latest finalized slot")
 
         # [New in Gloas:EIP7732]
         # [IGNORE] The group ID's block has been seen (via gossip or non-gossip sources)
@@ -17738,7 +17753,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/synccommittee/SignedContributionAndProofValidator.java
       search: public SafeFuture<InternalValidationResult> validate(final SignedContributionAndProof proof) {
   spec: |
-    <spec fn="validate_sync_committee_contribution_and_proof_gossip" fork="altair" hash="62e55aa2">
+    <spec fn="validate_sync_committee_contribution_and_proof_gossip" fork="altair" hash="feed6eb4">
     def validate_sync_committee_contribution_and_proof_gossip(
         seen: Seen,
         store: Store,
@@ -17813,16 +17828,20 @@
             slot=contribution.slot,
             subcommittee_index=contribution.subcommittee_index,
         )
-        domain = get_domain(
-            state, DOMAIN_SYNC_COMMITTEE_SELECTION_PROOF, compute_epoch_at_slot(contribution.slot)
+        domain = compute_domain(
+            DOMAIN_SYNC_COMMITTEE_SELECTION_PROOF,
+            compute_fork_version(compute_epoch_at_slot(contribution.slot)),
+            state.genesis_validators_root,
         )
         signing_root = compute_signing_root(selection_data, domain)
         if not bls.Verify(aggregator_pubkey, signing_root, contribution_and_proof.selection_proof):
             raise GossipReject("invalid selection proof signature")
 
         # [REJECT] The aggregator signature, signed_contribution_and_proof.signature, is valid
-        domain = get_domain(
-            state, DOMAIN_CONTRIBUTION_AND_PROOF, compute_epoch_at_slot(contribution.slot)
+        domain = compute_domain(
+            DOMAIN_CONTRIBUTION_AND_PROOF,
+            compute_fork_version(compute_epoch_at_slot(contribution.slot)),
+            state.genesis_validators_root,
         )
         signing_root = compute_signing_root(contribution_and_proof, domain)
         if not bls.Verify(aggregator_pubkey, signing_root, signed_contribution_and_proof.signature):
@@ -17836,7 +17855,11 @@
             for index, bit in enumerate(contribution.aggregation_bits)
             if bit
         ]
-        domain = get_domain(state, DOMAIN_SYNC_COMMITTEE, compute_epoch_at_slot(contribution.slot))
+        domain = compute_domain(
+            DOMAIN_SYNC_COMMITTEE,
+            compute_fork_version(compute_epoch_at_slot(contribution.slot)),
+            state.genesis_validators_root,
+        )
         signing_root = compute_signing_root(contribution.beacon_block_root, domain)
         if not eth_fast_aggregate_verify(participant_pubkeys, signing_root, contribution.signature):
             raise GossipReject("invalid aggregate signature")
@@ -17853,7 +17876,7 @@
     - file: ethereum/statetransition/src/main/java/tech/pegasys/teku/statetransition/synccommittee/SyncCommitteeMessageValidator.java
       search: public SafeFuture<InternalValidationResult> validate(
   spec: |
-    <spec fn="validate_sync_committee_message_gossip" fork="altair" hash="ef672977">
+    <spec fn="validate_sync_committee_message_gossip" fork="altair" hash="e4290c7a">
     def validate_sync_committee_message_gossip(
         seen: Seen,
         store: Store,
@@ -17894,8 +17917,10 @@
 
         # [REJECT] The signature is valid
         validator = state.validators[sync_committee_message.validator_index]
-        domain = get_domain(
-            state, DOMAIN_SYNC_COMMITTEE, compute_epoch_at_slot(sync_committee_message.slot)
+        domain = compute_domain(
+            DOMAIN_SYNC_COMMITTEE,
+            compute_fork_version(compute_epoch_at_slot(sync_committee_message.slot)),
+            state.genesis_validators_root,
         )
         signing_root = compute_signing_root(sync_committee_message.beacon_block_root, domain)
         if not bls.Verify(validator.pubkey, signing_root, sync_committee_message.signature):
