@@ -376,7 +376,10 @@ public class EventSubscriptionManager
 
   protected void onExecutionPayloadBid(final SignedExecutionPayloadBid executionPayloadBid) {
     notifySubscribersOfEvent(
-        EventType.execution_payload_bid, new ExecutionPayloadBidEvent(executionPayloadBid));
+        EventType.execution_payload_bid,
+        new ExecutionPayloadBidEvent(
+            spec.atSlot(executionPayloadBid.getMessage().getSlot()).getMilestone(),
+            executionPayloadBid));
   }
 
   protected void onNewPayloadAttestationMessage(
@@ -386,7 +389,9 @@ public class EventSubscriptionManager
     if (result.isAccept()) {
       notifySubscribersOfEvent(
           EventType.payload_attestation_message,
-          new PayloadAttestationMessageEvent(payloadAttestationMessage));
+          new PayloadAttestationMessageEvent(
+              spec.atSlot(payloadAttestationMessage.getData().getSlot()).getMilestone(),
+              payloadAttestationMessage));
     }
   }
 
@@ -396,7 +401,10 @@ public class EventSubscriptionManager
       final boolean fromNetwork) {
     if (result.isAccept()) {
       notifySubscribersOfEvent(
-          EventType.proposer_preferences, new ProposerPreferencesEvent(proposerPreferences));
+          EventType.proposer_preferences,
+          new ProposerPreferencesEvent(
+              spec.atSlot(proposerPreferences.getMessage().getProposalSlot()).getMilestone(),
+              proposerPreferences));
     }
   }
 
