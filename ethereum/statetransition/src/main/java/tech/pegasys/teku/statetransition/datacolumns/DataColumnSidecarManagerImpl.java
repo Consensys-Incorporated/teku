@@ -126,6 +126,10 @@ public class DataColumnSidecarManagerImpl
 
   private SafeFuture<InternalValidationResult> waitForBlock(
       final DataColumnSidecar dataColumnSidecar) {
+    if (exceedsMaxBlobsPerBlock(dataColumnSidecar)) {
+      return SafeFuture.completedFuture(
+          InternalValidationResult.ignore("DataColumnSidecar has more blobs than the slot allows"));
+    }
     return validator
         .validateBeforeBlockImport(dataColumnSidecar)
         .thenCompose(
@@ -135,10 +139,8 @@ public class DataColumnSidecarManagerImpl
                       onceReleased(
                           dataColumnSidecar, pendingSidecars.addVerified(dataColumnSidecar));
                   case SAVE_FOR_FUTURE ->
-                      exceedsMaxBlobsPerBlock(dataColumnSidecar)
-                          ? SafeFuture.completedFuture(result)
-                          : onceReleased(
-                              dataColumnSidecar, pendingSidecars.addUnverified(dataColumnSidecar));
+                      onceReleased(
+                          dataColumnSidecar, pendingSidecars.addUnverified(dataColumnSidecar));
                   case IGNORE, REJECT -> SafeFuture.completedFuture(result);
                 });
   }
@@ -161,7 +163,8 @@ public class DataColumnSidecarManagerImpl
                   asyncRunner.runAsync(() -> validate(validator::revalidate, dataColumnSidecar));
               case EVICTED ->
                   SafeFuture.completedFuture(
-                      InternalValidationResult.ignore("Too many data column sidecars are waiting"));
+                      InternalValidationResult.ignore(
+                          "DataColumnSidecar was dropped while waiting for its block"));
             });
   }
 

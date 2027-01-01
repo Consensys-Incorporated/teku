@@ -28,7 +28,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
 import tech.pegasys.teku.infrastructure.async.SyncAsyncRunner;
-import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.time.StubTimeProvider;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -39,6 +38,7 @@ import tech.pegasys.teku.spec.datastructures.blocks.SignedBeaconBlock;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.blobs.RemoteOrigin;
 import tech.pegasys.teku.statetransition.datacolumns.log.gossip.DasGossipLogger;
+import tech.pegasys.teku.statetransition.util.PoolFactory;
 import tech.pegasys.teku.statetransition.validation.DataColumnSidecarGossipValidator;
 import tech.pegasys.teku.statetransition.validation.GossipValidationHelper;
 import tech.pegasys.teku.statetransition.validation.InternalValidationResult;
@@ -183,15 +183,17 @@ class DataColumnSidecarManagerImplTest {
 
     assertThat(receive(sidecarWithCells(maxBlobsPerBlock))).isNotDone();
     assertThat(receive(sidecarWithCells(maxBlobsPerBlock + 1)))
-        .isCompletedWithValue(SAVE_FOR_FUTURE);
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
   }
 
   @Test
-  void shouldRejectOversizedSidecarWhenBlockIsReceived() {
+  void shouldIgnoreOversizedSidecarWithoutCheckingItAgainstReceivedBlock() {
     final int maxBlobsPerBlock = spec.getMaxBlobsPerBlockAtSlot(SLOT).orElseThrow();
     whenValidatedBeforeImport(REJECT);
 
-    assertThat(receive(sidecarWithCells(maxBlobsPerBlock + 1))).isCompletedWithValue(REJECT);
+    assertThat(receive(sidecarWithCells(maxBlobsPerBlock + 1)))
+        .isCompletedWithValueMatching(InternalValidationResult::isIgnore);
+    verify(validator, never()).validateBeforeBlockImport(any());
   }
 
   @Test
@@ -204,12 +206,12 @@ class DataColumnSidecarManagerImplTest {
     verify(validator, never()).validateBeforeBlockImport(any());
   }
 
-  private static PendingDataColumnSidecarPool createPool(final long maxTotalBytes) {
-    return new PendingDataColumnSidecarPool(
-        mock(SettableLabelledGauge.class),
-        mock(SettableLabelledGauge.class),
-        PendingDataColumnSidecarPool.createResultCounter(new StubMetricsSystem()),
-        maxTotalBytes);
+  private PendingDataColumnSidecarPool createPool(final long maxBytesPerPool) {
+    final PendingDataColumnSidecarPool pool =
+        new PoolFactory(new StubMetricsSystem())
+            .createPendingDataColumnSidecarPool(spec, maxBytesPerPool);
+    pool.onSlot(SLOT);
+    return pool;
   }
 
   private void createManager() {

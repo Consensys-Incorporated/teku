@@ -51,6 +51,7 @@ import tech.pegasys.teku.statetransition.datacolumns.CurrentSlotProvider;
 import tech.pegasys.teku.statetransition.datacolumns.CustodyGroupCountManager;
 import tech.pegasys.teku.statetransition.datacolumns.DataColumnSidecarELManager;
 import tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool;
+import tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool.PendingSidecar;
 import tech.pegasys.teku.statetransition.datacolumns.util.DataColumnSidecarELManagerImpl;
 import tech.pegasys.teku.statetransition.execution.PendingExecutionPayloadBid;
 import tech.pegasys.teku.statetransition.execution.PendingProposerPreferences;
@@ -75,7 +76,8 @@ public class PoolFactory {
   // before their signature is verified, so keep the budget small
   private static final int DEFAULT_FUTURE_BLOCK_BYTES_MULTIPLIER = 4;
   private static final int DEFAULT_MAX_FUTURE_BLOCKS_PER_SLOT = 4;
-  private static final long DEFAULT_MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES = 64L * 1024 * 1024;
+  // For each of the unverified and verified pools
+  private static final long DEFAULT_MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES = 32L * 1024 * 1024;
   private static final int EL_RECOVERY_TASKS_LIMIT = 10;
   private static final Duration EL_BLOBS_FETCHING_DELAY = Duration.ofMillis(500);
   private static final int EL_BLOBS_FETCHING_MAX_RETRIES = 3;
@@ -188,12 +190,36 @@ public class PoolFactory {
         getMaxPendingBlockBytes(spec));
   }
 
-  public PendingDataColumnSidecarPool createPendingDataColumnSidecarPool() {
+  public PendingDataColumnSidecarPool createPendingDataColumnSidecarPool(final Spec spec) {
+    return createPendingDataColumnSidecarPool(spec, DEFAULT_MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES);
+  }
+
+  public PendingDataColumnSidecarPool createPendingDataColumnSidecarPool(
+      final Spec spec, final long maxBytesPerPool) {
     return new PendingDataColumnSidecarPool(
+        createPendingPoolForDataColumnSidecars(
+            spec, "unverified_data_column_sidecars", maxBytesPerPool),
+        createPendingPoolForDataColumnSidecars(
+            spec, "verified_data_column_sidecars", maxBytesPerPool),
+        pendingDataColumnSidecarsResultCounter);
+  }
+
+  public PendingPool<PendingSidecar> createPendingPoolForDataColumnSidecars(
+      final Spec spec, final String itemType, final long maxBytes) {
+    return new PendingPool<>(
         pendingPoolsSizeGauge,
-        pendingPoolsBytesGauge,
-        pendingDataColumnSidecarsResultCounter,
-        DEFAULT_MAX_PENDING_DATA_COLUMN_SIDECARS_BYTES);
+        itemType,
+        spec,
+        UInt64.ONE,
+        // Gossip accepts next slot sidecars slightly before this pool's slot changes
+        FutureItems.DEFAULT_FUTURE_SLOT_TOLERANCE,
+        Integer.MAX_VALUE,
+        maxBytes,
+        pending -> pending.sidecar().getSchema().getSszSize(pending.sidecar().getBackingNode()),
+        Optional.of(pendingPoolsBytesGauge),
+        pending -> pending.sidecar().hashTreeRoot(),
+        pending -> Collections.singleton(pending.sidecar().getBeaconBlockRoot()),
+        pending -> pending.sidecar().getSlot());
   }
 
   public FutureBlockPool createFutureBlockPool(

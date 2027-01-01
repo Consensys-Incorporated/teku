@@ -258,6 +258,17 @@ public class DataColumnSidecarGossipValidator {
      */
 
     /*
+     * [REJECT] The block for the sidecar passes validation.
+     * Checked before the timing and block-seen rules, as sidecars failing those can be queued, and
+     * one for a known invalid block should not be.
+     */
+    final Optional<DataColumnSidecarValidationError> maybeBlockValidationError =
+        dataColumnSidecarUtil.validateBlock(dataColumnSidecar, invalidBlockRoots);
+    if (maybeBlockValidationError.isPresent()) {
+      return completedFuture(toInternalValidationResult(maybeBlockValidationError.get()));
+    }
+
+    /*
      * [IGNORE] The sidecar is not from a future slot (with a MAXIMUM_GOSSIP_CLOCK_DISPARITY allowance)
      * -- i.e. validate that block_header.slot <= current_slot (a client MAY queue future sidecars for processing at the
      * appropriate slot).
@@ -307,17 +318,6 @@ public class DataColumnSidecarGossipValidator {
       LOG.trace(
           "Data column sidecar's referenced parent block has not been seen. It will be dropped.");
       return completedFuture(SAVE_FOR_FUTURE);
-    }
-
-    /*
-     * [REJECT] The block for the sidecar passes validation.
-     * Checked before the block-seen rule because invalid blocks are never imported, so they would
-     * otherwise be indistinguishable from unseen blocks.
-     */
-    final Optional<DataColumnSidecarValidationError> maybeBlockValidationError =
-        dataColumnSidecarUtil.validateBlock(dataColumnSidecar, invalidBlockRoots);
-    if (maybeBlockValidationError.isPresent()) {
-      return completedFuture(toInternalValidationResult(maybeBlockValidationError.get()));
     }
 
     /*
@@ -460,6 +460,7 @@ public class DataColumnSidecarGossipValidator {
   private SafeFuture<Optional<DataColumnSidecarValidationError>> verifyKzgProofsWithMetrics(
       final DataColumnSidecarUtil dataColumnSidecarUtil,
       final DataColumnSidecar dataColumnSidecar) {
+    // Queued sidecars (Gloas onwards) are validated again once their block is imported.
     if (!dataColumnSidecarUtil.hasSignedBlockHeader()
         && sidecarRootsWithValidKzgProofs.contains(dataColumnSidecar.hashTreeRoot())) {
       return completedFuture(Optional.empty());

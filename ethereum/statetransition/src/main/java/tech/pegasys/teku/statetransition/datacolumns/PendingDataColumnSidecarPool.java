@@ -13,22 +13,20 @@
 
 package tech.pegasys.teku.statetransition.datacolumns;
 
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.Predicate;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hyperledger.besu.plugin.services.MetricsSystem;
 import org.hyperledger.besu.plugin.services.metrics.Counter;
 import org.hyperledger.besu.plugin.services.metrics.LabelledMetric;
 import tech.pegasys.teku.ethereum.events.SlotEventsChannel;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
-import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
+import tech.pegasys.teku.statetransition.util.PendingPool;
 
 /** Holds gossiped data column sidecars whose block isn't imported yet. */
 public class PendingDataColumnSidecarPool implements SlotEventsChannel {
@@ -40,28 +38,21 @@ public class PendingDataColumnSidecarPool implements SlotEventsChannel {
     EVICTED
   }
 
-  private static final String METRICS_TYPE = "data_column_sidecars";
-
-  private final SettableLabelledGauge sizeGauge;
-  private final SettableLabelledGauge bytesGauge;
+  private final PendingPool<PendingSidecar> unverified;
+  private final PendingPool<PendingSidecar> verified;
   private final LabelledMetric<Counter> resultCounter;
-  private final long maxTotalBytes;
-  private long totalBytes = 0;
-
-  // Both in arrival order
-  private final LinkedHashSet<PendingSidecar> unverified = new LinkedHashSet<>();
-  private final LinkedHashSet<PendingSidecar> verified = new LinkedHashSet<>();
+  // Dropped while a pool was locked, to be completed once it's unlocked
+  private final Queue<PendingSidecar> dropped = new ConcurrentLinkedQueue<>();
 
   public PendingDataColumnSidecarPool(
-      final SettableLabelledGauge sizeGauge,
-      final SettableLabelledGauge bytesGauge,
-      final LabelledMetric<Counter> resultCounter,
-      final long maxTotalBytes) {
-    this.sizeGauge = sizeGauge;
-    this.bytesGauge = bytesGauge;
+      final PendingPool<PendingSidecar> unverified,
+      final PendingPool<PendingSidecar> verified,
+      final LabelledMetric<Counter> resultCounter) {
+    this.unverified = unverified;
+    this.verified = verified;
     this.resultCounter = resultCounter;
-    this.maxTotalBytes = maxTotalBytes;
-    updateGauges();
+    unverified.subscribeItemDropped(dropped::add);
+    verified.subscribeItemDropped(dropped::add);
   }
 
   public static LabelledMetric<Counter> createResultCounter(final MetricsSystem metricsSystem) {
@@ -84,93 +75,50 @@ public class PendingDataColumnSidecarPool implements SlotEventsChannel {
   }
 
   public void releaseForValidatedBlock(final Bytes32 blockRoot) {
-    final List<PendingSidecar> removed;
-    synchronized (this) {
-      removed = removeIf(unverified, hasBlockRoot(blockRoot));
-      updateGauges();
-    }
-    complete(removed, Outcome.BLOCK_VALIDATED);
+    complete(unverified.removeItemsDependingOn(blockRoot), Outcome.BLOCK_VALIDATED);
   }
 
   public void releaseForImportedBlock(final Bytes32 blockRoot) {
-    complete(removeFromBoth(hasBlockRoot(blockRoot)), Outcome.BLOCK_IMPORTED);
+    complete(verified.removeItemsDependingOn(blockRoot), Outcome.BLOCK_IMPORTED);
+    complete(unverified.removeItemsDependingOn(blockRoot), Outcome.BLOCK_IMPORTED);
   }
 
   /** Sidecars are kept until the end of the slot after their own, as blocks can be late. */
   @Override
   public void onSlot(final UInt64 slot) {
+    expire(verified, slot);
+    expire(unverified, slot);
+  }
+
+  private void expire(final PendingPool<PendingSidecar> pool, final UInt64 slot) {
     final UInt64 oldestSlot = slot.minusMinZero(1);
-    complete(removeFromBoth(sidecar -> sidecar.getSlot().isLessThan(oldestSlot)), Outcome.EXPIRED);
+    // Before the pool's own pruning, which only runs once per epoch and would count as eviction
+    complete(
+        pool.removeItemsMatching(pending -> pending.sidecar().getSlot().isLessThan(oldestSlot)),
+        Outcome.EXPIRED);
+    pool.onSlot(slot);
+    completeDropped();
   }
 
   private SafeFuture<Outcome> add(
-      final Collection<PendingSidecar> pendingSidecars, final DataColumnSidecar sidecar) {
-    final PendingSidecar pendingSidecar = new PendingSidecar(sidecar);
-    final List<PendingSidecar> evicted;
-    synchronized (this) {
-      pendingSidecars.add(pendingSidecar);
-      totalBytes += pendingSidecar.bytes;
-      evicted = evict();
-      updateGauges();
+      final PendingPool<PendingSidecar> pool, final DataColumnSidecar sidecar) {
+    final PendingSidecar pendingSidecar = new PendingSidecar(sidecar, new SafeFuture<>());
+    pool.add(pendingSidecar);
+    completeDropped();
+    return pendingSidecar.outcome();
+  }
+
+  private void completeDropped() {
+    PendingSidecar pendingSidecar;
+    while ((pendingSidecar = dropped.poll()) != null) {
+      complete(List.of(pendingSidecar), Outcome.EVICTED);
     }
-    complete(evicted, Outcome.EVICTED);
-    return pendingSidecar.outcome;
-  }
-
-  private List<PendingSidecar> evict() {
-    final List<PendingSidecar> evicted = new ArrayList<>();
-    while (totalBytes > maxTotalBytes) {
-      final PendingSidecar oldest = (unverified.isEmpty() ? verified : unverified).removeFirst();
-      totalBytes -= oldest.bytes;
-      evicted.add(oldest);
-    }
-    return evicted;
-  }
-
-  private synchronized List<PendingSidecar> removeFromBoth(
-      final Predicate<DataColumnSidecar> filter) {
-    final List<PendingSidecar> removed = removeIf(verified, filter);
-    removed.addAll(removeIf(unverified, filter));
-    updateGauges();
-    return removed;
-  }
-
-  private List<PendingSidecar> removeIf(
-      final Collection<PendingSidecar> pendingSidecars, final Predicate<DataColumnSidecar> filter) {
-    final List<PendingSidecar> removed = new ArrayList<>();
-    pendingSidecars.removeIf(
-        pendingSidecar -> {
-          if (!filter.test(pendingSidecar.sidecar)) {
-            return false;
-          }
-          totalBytes -= pendingSidecar.bytes;
-          return removed.add(pendingSidecar);
-        });
-    return removed;
-  }
-
-  private static Predicate<DataColumnSidecar> hasBlockRoot(final Bytes32 blockRoot) {
-    return sidecar -> sidecar.getBeaconBlockRoot().equals(blockRoot);
-  }
-
-  private void updateGauges() {
-    sizeGauge.set(unverified.size() + verified.size(), METRICS_TYPE);
-    bytesGauge.set(totalBytes, METRICS_TYPE);
   }
 
   private void complete(final List<PendingSidecar> removed, final Outcome outcome) {
     resultCounter.labels(outcome.name().toLowerCase(Locale.ROOT)).inc(removed.size());
-    removed.forEach(pendingSidecar -> pendingSidecar.outcome.complete(outcome));
+    removed.forEach(pendingSidecar -> pendingSidecar.outcome().complete(outcome));
   }
 
-  private static class PendingSidecar {
-    private final DataColumnSidecar sidecar;
-    private final long bytes;
-    private final SafeFuture<Outcome> outcome = new SafeFuture<>();
-
-    private PendingSidecar(final DataColumnSidecar sidecar) {
-      this.sidecar = sidecar;
-      this.bytes = sidecar.getSchema().getSszSize(sidecar.getBackingNode());
-    }
-  }
+  public record PendingSidecar(DataColumnSidecar sidecar, SafeFuture<Outcome> outcome) {}
 }

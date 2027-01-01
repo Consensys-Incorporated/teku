@@ -1016,7 +1016,7 @@ public class BeaconChainController extends Service implements BeaconChainControl
               metricsSystem,
               timeProvider);
       final PendingDataColumnSidecarPool pendingDataColumnSidecars =
-          poolFactory.createPendingDataColumnSidecarPool();
+          poolFactory.createPendingDataColumnSidecarPool(spec);
       final DataColumnSidecarManagerImpl dataColumnSidecarManagerImpl =
           new DataColumnSidecarManagerImpl(
               spec,

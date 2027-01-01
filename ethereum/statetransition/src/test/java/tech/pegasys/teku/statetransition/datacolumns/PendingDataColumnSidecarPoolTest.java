@@ -14,10 +14,6 @@
 package tech.pegasys.teku.statetransition.datacolumns;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.atLeastOnce;
-import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool.Outcome.BLOCK_IMPORTED;
 import static tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool.Outcome.BLOCK_VALIDATED;
 import static tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool.Outcome.EVICTED;
@@ -26,9 +22,9 @@ import static tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSid
 import java.util.List;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes32;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.pegasys.teku.infrastructure.async.SafeFuture;
-import tech.pegasys.teku.infrastructure.metrics.SettableLabelledGauge;
 import tech.pegasys.teku.infrastructure.metrics.StubMetricsSystem;
 import tech.pegasys.teku.infrastructure.metrics.TekuMetricCategory;
 import tech.pegasys.teku.infrastructure.unsigned.UInt64;
@@ -37,6 +33,9 @@ import tech.pegasys.teku.spec.TestSpecFactory;
 import tech.pegasys.teku.spec.datastructures.blobs.DataColumnSidecar;
 import tech.pegasys.teku.spec.util.DataStructureUtil;
 import tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool.Outcome;
+import tech.pegasys.teku.statetransition.datacolumns.PendingDataColumnSidecarPool.PendingSidecar;
+import tech.pegasys.teku.statetransition.util.PendingPool;
+import tech.pegasys.teku.statetransition.util.PoolFactory;
 
 class PendingDataColumnSidecarPoolTest {
 
@@ -49,14 +48,14 @@ class PendingDataColumnSidecarPoolTest {
   private final long sidecarBytes = sszSize(sidecar(blockRoot, 1));
 
   private final StubMetricsSystem metricsSystem = new StubMetricsSystem();
-  private final SettableLabelledGauge sizeGauge = mock(SettableLabelledGauge.class);
-  private final SettableLabelledGauge bytesGauge = mock(SettableLabelledGauge.class);
   private final PendingDataColumnSidecarPool pendingSidecars =
-      new PendingDataColumnSidecarPool(
-          sizeGauge,
-          bytesGauge,
-          PendingDataColumnSidecarPool.createResultCounter(metricsSystem),
-          CAPACITY * sidecarBytes);
+      new PoolFactory(metricsSystem)
+          .createPendingDataColumnSidecarPool(spec, CAPACITY * sidecarBytes);
+
+  @BeforeEach
+  void setUp() {
+    pendingSidecars.onSlot(SLOT);
+  }
 
   @Test
   void shouldReleaseOnlySidecarsOfImportedBlock() {
@@ -85,17 +84,50 @@ class PendingDataColumnSidecarPoolTest {
   }
 
   @Test
-  void shouldKeepAllUnverifiedSidecarsForSameColumn() {
-    final DataColumnSidecar sidecar = sidecar(blockRoot, 1);
+  void shouldKeepDifferentUnverifiedSidecarsForSameColumn() {
     final List<SafeFuture<Outcome>> futures =
         List.of(
-            pendingSidecars.addUnverified(sidecar),
-            pendingSidecars.addUnverified(sidecar),
+            pendingSidecars.addUnverified(sidecar(blockRoot, 1)),
             pendingSidecars.addUnverified(sidecar(blockRoot, 1)));
 
     pendingSidecars.releaseForValidatedBlock(blockRoot);
 
     assertThat(futures).allSatisfy(f -> assertThat(f).isCompletedWithValue(BLOCK_VALIDATED));
+  }
+
+  @Test
+  void shouldDropDuplicateAndKeepOriginal() {
+    final DataColumnSidecar sidecar = sidecar(blockRoot, 1);
+    final SafeFuture<Outcome> original = pendingSidecars.addUnverified(sidecar);
+
+    assertThat(pendingSidecars.addUnverified(sidecar)).isCompletedWithValue(EVICTED);
+    assertThat(original).isNotDone();
+  }
+
+  @Test
+  void shouldDropSidecarLargerThanLimit() {
+    final SafeFuture<Outcome> existing = addWithRandomRoot();
+
+    assertThat(pendingSidecars.addUnverified(sidecar(blockRoot, CAPACITY * 2)))
+        .isCompletedWithValue(EVICTED);
+    assertThat(existing).isNotDone();
+  }
+
+  @Test
+  void shouldAcceptSidecarForNextSlotBeforePoolSlotChanges() {
+    // Gossip's current slot can already be SLOT + 1, because of the allowed clock disparity
+    assertThat(addAtSlot(SLOT.plus(2))).isNotDone();
+  }
+
+  @Test
+  void shouldExpireRatherThanEvictWhenPoolIsPruned() {
+    final UInt64 pruneSlot = UInt64.valueOf(spec.getGenesisSpec().getSlotsPerEpoch() * 2L + 1);
+    pendingSidecars.onSlot(pruneSlot.minus(1));
+    final SafeFuture<Outcome> sidecar = addAtSlot(pruneSlot.minus(2));
+
+    pendingSidecars.onSlot(pruneSlot);
+
+    assertThat(sidecar).isCompletedWithValue(EXPIRED);
   }
 
   @Test
@@ -113,11 +145,36 @@ class PendingDataColumnSidecarPoolTest {
   }
 
   @Test
-  void shouldEvictOldestWhenFull() {
-    final List<SafeFuture<Outcome>> futures = addWithRandomRoots(CAPACITY + 1);
+  void shouldEvictLowestSlotWhenFull() {
+    final SafeFuture<Outcome> nextSlot = addAtSlot(SLOT.plus(1));
+    final SafeFuture<Outcome> previousSlot = addAtSlot(SLOT.minus(1));
+    final SafeFuture<Outcome> currentSlot = addAtSlot(SLOT);
 
-    assertThat(futures.getFirst()).isCompletedWithValue(EVICTED);
-    assertThat(futures.subList(1, futures.size())).allSatisfy(f -> assertThat(f).isNotDone());
+    final SafeFuture<Outcome> added = addAtSlot(SLOT);
+
+    assertThat(previousSlot).isCompletedWithValue(EVICTED);
+    assertThat(List.of(nextSlot, currentSlot, added)).allSatisfy(f -> assertThat(f).isNotDone());
+  }
+
+  @Test
+  void shouldCompleteEvictedSidecarsWithoutHoldingPoolLock() {
+    final PendingPool<PendingSidecar> unverified =
+        new PoolFactory(new StubMetricsSystem())
+            .createPendingPoolForDataColumnSidecars(spec, "unverified", sidecarBytes);
+    final PendingDataColumnSidecarPool pool =
+        new PendingDataColumnSidecarPool(
+            unverified,
+            new PoolFactory(new StubMetricsSystem())
+                .createPendingPoolForDataColumnSidecars(spec, "verified", sidecarBytes),
+            PendingDataColumnSidecarPool.createResultCounter(new StubMetricsSystem()));
+    pool.onSlot(SLOT);
+    final SafeFuture<Boolean> lockedOnCompletion =
+        pool.addUnverified(sidecar(blockRoot, 1, 0, SLOT.minus(1)))
+            .thenApply(__ -> Thread.holdsLock(unverified));
+
+    assertThat(pool.addUnverified(sidecar(blockRoot, 1))).isNotDone();
+
+    assertThat(lockedOnCompletion).isCompletedWithValue(false);
   }
 
   @Test
@@ -126,36 +183,26 @@ class PendingDataColumnSidecarPoolTest {
 
     final List<SafeFuture<Outcome>> flood = addWithRandomRoots(CAPACITY * 10);
 
-    assertThat(flood.getFirst()).isCompletedWithValue(EVICTED);
+    assertThat(flood).filteredOn(SafeFuture::isDone).hasSize(CAPACITY * 9);
     assertThat(verified).isNotDone();
   }
 
   @Test
-  void shouldEvictUnverifiedSidecarForNewVerifiedSidecar() {
+  void shouldLimitVerifiedSidecarsSeparately() {
     final List<SafeFuture<Outcome>> unverified = addWithRandomRoots(CAPACITY);
-
-    assertThat(pendingSidecars.addVerified(sidecar(blockRoot, 1))).isNotDone();
-    assertThat(unverified.getFirst()).isCompletedWithValue(EVICTED);
-  }
-
-  @Test
-  void shouldEvictOldestVerifiedSidecarWhenFullOfVerifiedSidecars() {
     final List<SafeFuture<Outcome>> verified =
-        IntStream.range(0, CAPACITY)
+        IntStream.rangeClosed(0, CAPACITY)
             .mapToObj(index -> pendingSidecars.addVerified(sidecar(blockRoot, 1, index)))
             .toList();
 
-    assertThat(addWithRandomRoot()).isCompletedWithValue(EVICTED);
-    assertThat(verified).allSatisfy(f -> assertThat(f).isNotDone());
-
-    assertThat(pendingSidecars.addVerified(sidecar(blockRoot, 1, CAPACITY))).isNotDone();
-    assertThat(verified.getFirst()).isCompletedWithValue(EVICTED);
+    assertThat(unverified).allSatisfy(f -> assertThat(f).isNotDone());
+    assertThat(verified).filteredOn(SafeFuture::isDone).hasSize(1);
   }
 
   @Test
   void shouldLimitBytes() {
-    final SafeFuture<Outcome> first = addWithRandomRoot();
-    final SafeFuture<Outcome> second = addWithRandomRoot();
+    final SafeFuture<Outcome> first = addAtSlot(SLOT.minus(1));
+    final SafeFuture<Outcome> second = addAtSlot(SLOT);
 
     final SafeFuture<Outcome> large = pendingSidecars.addUnverified(sidecar(blockRoot, 2));
     assertThat(first).isCompletedWithValue(EVICTED);
@@ -177,36 +224,45 @@ class PendingDataColumnSidecarPoolTest {
     pendingSidecars.onSlot(SLOT.plus(2));
     assertThat(expired).allSatisfy(f -> assertThat(f).isCompletedWithValue(EXPIRED));
 
-    assertThat(addWithRandomRoots(CAPACITY)).allSatisfy(f -> assertThat(f).isNotDone());
+    final List<SafeFuture<Outcome>> added =
+        IntStream.range(0, CAPACITY).mapToObj(__ -> addAtSlot(SLOT.plus(2))).toList();
+    assertThat(added).allSatisfy(f -> assertThat(f).isNotDone());
   }
 
   @Test
   void shouldReportSizeAndResults() {
-    addWithRandomRoots(CAPACITY);
-    assertGauges(CAPACITY);
+    assertGauges(0, 0);
+    addWithRandomRoots(CAPACITY + 1);
+    assertGauges(CAPACITY, 0);
 
     assertThat(pendingSidecars.addVerified(sidecar(blockRoot, 1))).isNotDone();
-    assertGauges(CAPACITY);
+    assertGauges(CAPACITY, 1);
     pendingSidecars.releaseForImportedBlock(blockRoot);
-    assertGauges(CAPACITY - 1);
-    assertThat(pendingSidecars.addUnverified(sidecar(blockRoot, 1))).isNotDone();
+    assertGauges(CAPACITY, 0);
+    assertThat(pendingSidecars.addUnverified(sidecar(blockRoot, 1, 0, SLOT.plus(1)))).isNotDone();
     pendingSidecars.releaseForValidatedBlock(blockRoot);
-    assertGauges(CAPACITY - 1);
+    assertGauges(CAPACITY - 1, 0);
     pendingSidecars.onSlot(SLOT.plus(2));
-    assertGauges(0);
+    assertGauges(0, 0);
 
-    assertResultCount("added_unverified", CAPACITY + 1);
+    assertResultCount("added_unverified", CAPACITY + 2);
     assertResultCount("added_verified", 1);
-    assertResultCount("evicted", 1);
+    assertResultCount("evicted", 2);
     assertResultCount("block_imported", 1);
     assertResultCount("block_validated", 1);
     assertResultCount("expired", CAPACITY - 1);
   }
 
-  private void assertGauges(final int sidecars) {
-    verify(sizeGauge, atLeastOnce()).set(sidecars, "data_column_sidecars");
-    verify(bytesGauge, atLeastOnce()).set(sidecars * sidecarBytes, "data_column_sidecars");
-    clearInvocations(sizeGauge, bytesGauge);
+  private void assertGauges(final int unverified, final int verified) {
+    assertGauge("pending_pool_size", "unverified_data_column_sidecars", unverified);
+    assertGauge("pending_pool_size", "verified_data_column_sidecars", verified);
+    assertGauge("pending_pool_bytes", "unverified_data_column_sidecars", unverified * sidecarBytes);
+    assertGauge("pending_pool_bytes", "verified_data_column_sidecars", verified * sidecarBytes);
+  }
+
+  private void assertGauge(final String name, final String type, final long value) {
+    assertThat(metricsSystem.getLabelledGauge(TekuMetricCategory.BEACON, name).getValue(type))
+        .hasValue(value);
   }
 
   private void assertResultCount(final String result, final long count) {
@@ -228,9 +284,18 @@ class PendingDataColumnSidecarPoolTest {
     return sidecar(blockRoot, blobs, 0);
   }
 
+  private SafeFuture<Outcome> addAtSlot(final UInt64 slot) {
+    return pendingSidecars.addUnverified(sidecar(dataStructureUtil.randomBytes32(), 1, 0, slot));
+  }
+
   private DataColumnSidecar sidecar(final Bytes32 blockRoot, final int blobs, final int index) {
+    return sidecar(blockRoot, blobs, index, SLOT);
+  }
+
+  private DataColumnSidecar sidecar(
+      final Bytes32 blockRoot, final int blobs, final int index, final UInt64 slot) {
     return dataStructureUtil.new RandomDataColumnSidecarBuilder()
-        .slot(SLOT)
+        .slot(slot)
         .beaconBlockRoot(blockRoot)
         .index(UInt64.valueOf(index))
         .kzgProofs(

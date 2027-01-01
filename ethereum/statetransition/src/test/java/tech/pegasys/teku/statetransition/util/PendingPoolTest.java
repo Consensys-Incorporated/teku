@@ -475,6 +475,37 @@ public class PendingPoolTest {
     assertThat(pendingBidPool.contains(farFutureBid.hashTreeRoot())).isFalse();
   }
 
+  @Test
+  void shouldNotifyOnlyWhenPoolDropsItem() {
+    final PendingPool<PendingTestItem> pool = createWeightedPendingPool(10);
+    final List<PendingTestItem> dropped = new ArrayList<>();
+    pool.subscribeItemDropped(dropped::add);
+
+    final PendingTestItem first = createPendingTestItem(5, currentSlot);
+    final PendingTestItem second = createPendingTestItem(5, currentSlot.plus(1));
+    final PendingTestItem third = createPendingTestItem(5, currentSlot.plus(1));
+    final PendingTestItem tooHeavy = createPendingTestItem(11, currentSlot);
+    final PendingTestItem tooFarAhead =
+        createPendingTestItem(1, currentSlot.plus(futureTolerance).plus(1));
+
+    pool.add(first);
+    pool.add(second);
+    assertThat(dropped).isEmpty();
+
+    pool.add(second); // duplicate
+    pool.add(tooHeavy);
+    pool.add(tooFarAhead);
+    pool.add(third); // evicts first
+    assertThat(dropped).containsExactly(second, tooHeavy, tooFarAhead, first);
+
+    dropped.clear();
+    pool.remove(second);
+    assertThat(dropped).isEmpty();
+
+    pool.prune(third.slot());
+    assertThat(dropped).containsExactly(third);
+  }
+
   private Checkpoint finalizedCheckpoint(final SignedBeaconBlock block) {
     final UInt64 epoch = spec.computeEpochAtSlot(block.getSlot()).plus(UInt64.ONE);
     final Bytes32 root = block.getMessage().hashTreeRoot();

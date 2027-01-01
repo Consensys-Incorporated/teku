@@ -407,14 +407,15 @@ public class DataColumnSidecarGossipValidatorGloasTest
   }
 
   @Test
-  void shouldNotRejectFutureSlotSidecarForKnownInvalidBlock() {
-    // the future slot check comes before the invalid block check
+  void shouldRejectFutureSlotSidecarForKnownInvalidBlock() {
     when(gossipValidationHelper.isSlotFromFuture(slot)).thenReturn(true);
     invalidBlocks.put(beaconBlockRoot, BlockImportResult.FAILED_INVALID_ANCESTRY);
 
     SafeFutureAssert.assertThatSafeFuture(
             dataColumnSidecarGossipValidator.validate(dataColumnSidecar))
-        .isCompletedWithValue(SAVE_FOR_FUTURE);
+        .isCompletedWithValue(
+            reject(
+                "DataColumnSidecar's beacon_block_root %s is an invalid block", beaconBlockRoot));
   }
 
   @Test
