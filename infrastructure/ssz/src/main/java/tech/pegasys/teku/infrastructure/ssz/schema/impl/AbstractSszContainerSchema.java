@@ -32,7 +32,6 @@ import java.util.Queue;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.ssz.SszContainer;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
@@ -610,7 +609,7 @@ public abstract class AbstractSszContainerSchema<C extends SszContainer>
         node.hashTreeRoot(),
         rootGIndex,
         1,
-        new Bytes32[] {progressiveDataTree.hashTreeRoot(), activeFieldsNode.hashTreeRoot()});
+        new Bytes[] {progressiveDataTree.hashTreeRoot(), activeFieldsNode.hashTreeRoot()});
   }
 
   private void storeContainerLevelSubtree(
@@ -656,7 +655,7 @@ public abstract class AbstractSszContainerSchema<C extends SszContainer>
 
   @Override
   public TreeNode loadBackingNodes(
-      final TreeNodeSource nodeSource, final Bytes32 rootHash, final long rootGIndex) {
+      final TreeNodeSource nodeSource, final Bytes rootHash, final long rootGIndex) {
     if (!isProgressiveMode()) {
       return SszContainerSchema.super.loadBackingNodes(nodeSource, rootHash, rootGIndex);
     }
@@ -665,7 +664,7 @@ public abstract class AbstractSszContainerSchema<C extends SszContainer>
     checkState(
         branch.getChildren().length == 2, "Container root node must have exactly 2 children");
     checkState(branch.getDepth() == 1, "Container root node must have depth of 1");
-    final Bytes32 dataHash = branch.getChildren()[0];
+    final Bytes dataHash = branch.getChildren()[0];
     final long dataRootGIndex = GIndexUtil.gIdxLeftGIndex(rootGIndex);
     final TreeNode progressiveDataTree =
         ProgressiveTreeUtil.loadProgressiveSpine(
@@ -681,7 +680,7 @@ public abstract class AbstractSszContainerSchema<C extends SszContainer>
 
   private TreeNode loadContainerLevelSubtree(
       final TreeNodeSource nodeSource,
-      final Bytes32 levelHash,
+      final Bytes levelHash,
       final long levelGIndex,
       final int chunksInLevel,
       final int depth) {
@@ -716,13 +715,13 @@ public abstract class AbstractSszContainerSchema<C extends SszContainer>
 
   private TreeNode loadChunkNode(
       final TreeNodeSource nodeSource,
-      final Bytes32 chunkHash,
+      final Bytes chunkHash,
       final long chunkGIndex,
       final SszSchema<?> fieldSchema) {
     // A field can't be recognised as default by its hash being the root of a zero tree: a Bytes32
     // field is its own hash, and a non-default composite can hash to the root of a zero tree.
     final TreeNode defaultTree = fieldSchema.getDefaultTree();
-    if (chunkHash.equals(defaultTree.hashTreeRoot()) || chunkHash.equals(Bytes32.ZERO)) {
+    if (chunkHash.equals(defaultTree.hashTreeRoot()) || chunkHash.isZero()) {
       return defaultTree;
     }
     return fieldSchema.loadBackingNodes(nodeSource, chunkHash, chunkGIndex);

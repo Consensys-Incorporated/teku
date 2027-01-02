@@ -20,9 +20,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import org.jetbrains.annotations.NotNull;
-import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import tech.pegasys.teku.infrastructure.crypto.MerkleHasher;
 
 /// Backs an entire `List[ByteList[N], M]` vector subtree with its serialized SSZ bytes.
 ///
@@ -43,7 +42,7 @@ public class SszPackedByteListsNode implements BranchNode {
   private final int elementDataDepth;
   private final int depth;
   private final Function<Bytes, TreeNode> elementMaterializer;
-  private volatile Bytes32 cachedHash = null;
+  private volatile Bytes cachedHash = null;
 
   public SszPackedByteListsNode(
       final Bytes sszBytes,
@@ -141,8 +140,8 @@ public class SszPackedByteListsNode implements BranchNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot() {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot() {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
       cachedHash = BranchNode.super.hashTreeRoot();
       this.cachedHash = cachedHash;
@@ -151,8 +150,8 @@ public class SszPackedByteListsNode implements BranchNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot(final Sha256 sha256) {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot(final MerkleHasher sha256) {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
       cachedHash = subtreeRoot(sha256, 0, depth);
       this.cachedHash = cachedHash;
@@ -160,42 +159,43 @@ public class SszPackedByteListsNode implements BranchNode {
     return cachedHash;
   }
 
-  private Bytes32 subtreeRoot(final Sha256 sha256, final long firstSlot, final int subtreeDepth) {
+  private Bytes subtreeRoot(
+      final MerkleHasher sha256, final long firstSlot, final int subtreeDepth) {
     if (firstSlot >= getElementCount()) {
       return TreeUtil.ZERO_TREES[subtreeDepth].hashTreeRoot();
     }
     if (subtreeDepth == 0) {
       return elementRoot(sha256, (int) firstSlot);
     }
-    final Bytes32 leftRoot = subtreeRoot(sha256, firstSlot, subtreeDepth - 1);
-    final Bytes32 rightRoot =
+    final Bytes leftRoot = subtreeRoot(sha256, firstSlot, subtreeDepth - 1);
+    final Bytes rightRoot =
         subtreeRoot(sha256, firstSlot + (1L << (subtreeDepth - 1)), subtreeDepth - 1);
-    return Bytes32.wrap(sha256.digest(leftRoot, rightRoot));
+    return Bytes.wrap(sha256.digest(leftRoot, rightRoot));
   }
 
-  private Bytes32 elementRoot(final Sha256 sha256, final int index) {
+  private Bytes elementRoot(final MerkleHasher sha256, final int index) {
     final Bytes data = elementSsz(index);
-    final Bytes32 dataRoot = byteChunksRoot(sha256, data, 0, elementDataDepth);
-    final Bytes32 lengthRoot =
-        Bytes32.rightPad(Bytes.ofUnsignedLong(data.size(), ByteOrder.LITTLE_ENDIAN));
-    return Bytes32.wrap(sha256.digest(dataRoot, lengthRoot));
+    final Bytes dataRoot = byteChunksRoot(sha256, data, 0, elementDataDepth);
+    final Bytes lengthRoot =
+        LeafNode.padToChunk(Bytes.ofUnsignedLong(data.size(), ByteOrder.LITTLE_ENDIAN));
+    return Bytes.wrap(sha256.digest(dataRoot, lengthRoot));
   }
 
-  static Bytes32 byteChunksRoot(
-      final Sha256 sha256, final Bytes data, final int firstChunk, final int chunksDepth) {
+  static Bytes byteChunksRoot(
+      final MerkleHasher sha256, final Bytes data, final int firstChunk, final int chunksDepth) {
     final long firstByte = (long) firstChunk * LeafNode.MAX_BYTE_SIZE;
     if (firstByte >= data.size()) {
       return TreeUtil.ZERO_TREES[chunksDepth].hashTreeRoot();
     }
     if (chunksDepth == 0) {
       final int firstByteInt = Math.toIntExact(firstByte);
-      return Bytes32.rightPad(
+      return LeafNode.padToChunk(
           data.slice(firstByteInt, Math.min(LeafNode.MAX_BYTE_SIZE, data.size() - firstByteInt)));
     }
-    final Bytes32 leftRoot = byteChunksRoot(sha256, data, firstChunk, chunksDepth - 1);
-    final Bytes32 rightRoot =
+    final Bytes leftRoot = byteChunksRoot(sha256, data, firstChunk, chunksDepth - 1);
+    final Bytes rightRoot =
         byteChunksRoot(sha256, data, firstChunk + (1 << (chunksDepth - 1)), chunksDepth - 1);
-    return Bytes32.wrap(sha256.digest(leftRoot, rightRoot));
+    return Bytes.wrap(sha256.digest(leftRoot, rightRoot));
   }
 
   @Override
@@ -233,7 +233,7 @@ public class SszPackedByteListsNode implements BranchNode {
     }
 
     @Override
-    public Bytes32 hashTreeRoot(final Sha256 sha256) {
+    public Bytes hashTreeRoot(final MerkleHasher sha256) {
       return subtreeRoot(sha256, firstSlot, nodeDepth);
     }
 

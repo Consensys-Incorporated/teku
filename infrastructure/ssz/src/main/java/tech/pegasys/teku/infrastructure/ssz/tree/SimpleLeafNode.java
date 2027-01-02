@@ -18,20 +18,19 @@ import static com.google.common.base.Preconditions.checkArgument;
 import java.util.Arrays;
 import java.util.Objects;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
-import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import tech.pegasys.teku.infrastructure.crypto.MerkleHasher;
 
 class SimpleLeafNode implements LeafNode, TreeNode {
 
   private final Bytes data;
-  private volatile Bytes32 cachedHash;
+  private volatile Bytes cachedHash;
 
   public SimpleLeafNode(final Bytes data) {
     checkArgument(data.size() <= MAX_BYTE_SIZE);
     if (data.size() == MAX_BYTE_SIZE) {
       // if data is Bytes32, it will pass throw with no object creation
       // otherwise translate types to Bytes32
-      this.cachedHash = Bytes32.wrap(data.copy());
+      this.cachedHash = Bytes.wrap(data.toArray());
       this.data = cachedHash;
       return;
     }
@@ -49,20 +48,20 @@ class SimpleLeafNode implements LeafNode, TreeNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot() {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot() {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
-      cachedHash = Bytes32.wrap(Arrays.copyOf(data.toArrayUnsafe(), MAX_BYTE_SIZE));
+      cachedHash = Bytes.wrap(Arrays.copyOf(data.toArrayUnsafe(), MAX_BYTE_SIZE));
       this.cachedHash = cachedHash;
     }
     return cachedHash;
   }
 
   @Override
-  public Bytes32 hashTreeRoot(final Sha256 sha256) {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot(final MerkleHasher sha256) {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
-      cachedHash = Bytes32.wrap(Arrays.copyOf(data.toArrayUnsafe(), MAX_BYTE_SIZE));
+      cachedHash = Bytes.wrap(Arrays.copyOf(data.toArrayUnsafe(), MAX_BYTE_SIZE));
       this.cachedHash = cachedHash;
     }
     return cachedHash;

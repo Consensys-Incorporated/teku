@@ -251,7 +251,7 @@ class ProgressiveTreeUtilTest {
     // The tree must still be navigable after store/load (not a LeafNode)
     final InMemoryStoringTreeNodeStore nodeStore = new InMemoryStoringTreeNodeStore();
     final long dataRootGIndex = GIndexUtil.LEFT_CHILD_G_INDEX;
-    final Map<Bytes32, TreeNode> subtreeByHash = new HashMap<>();
+    final Map<Bytes, TreeNode> subtreeByHash = new HashMap<>();
     ProgressiveTreeUtil.storeProgressiveSpine(
         nodeStore,
         dataRootGIndex,
@@ -328,7 +328,7 @@ class ProgressiveTreeUtilTest {
     final long dataRootGIndex = GIndexUtil.LEFT_CHILD_G_INDEX;
 
     // Store level subtrees by hash (level subtrees can be BranchNodes, not just LeafNodes)
-    final Map<Bytes32, TreeNode> subtreeByHash = new HashMap<>();
+    final Map<Bytes, TreeNode> subtreeByHash = new HashMap<>();
     ProgressiveTreeUtil.storeProgressiveSpine(
         nodeStore,
         dataRootGIndex,

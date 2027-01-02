@@ -14,7 +14,6 @@
 package tech.pegasys.teku.infrastructure.ssz.collections;
 
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.primitive.SszByte;
 import tech.pegasys.teku.infrastructure.ssz.schema.collections.SszByteVectorSchema;
 
@@ -24,7 +23,7 @@ public interface SszByteVector extends SszPrimitiveVector<Byte, SszByte> {
     return SszByteVectorSchema.create(byteVector.size()).fromBytes(byteVector);
   }
 
-  static Bytes32 computeHashTreeRoot(final Bytes byteVector) {
+  static Bytes computeHashTreeRoot(final Bytes byteVector) {
     return fromBytes(byteVector).hashTreeRoot();
   }
 

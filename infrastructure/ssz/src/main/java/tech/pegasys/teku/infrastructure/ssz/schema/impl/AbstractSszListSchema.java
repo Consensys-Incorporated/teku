@@ -23,7 +23,6 @@ import static tech.pegasys.teku.infrastructure.ssz.tree.TreeUtil.bitsCeilToBytes
 import java.nio.ByteOrder;
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableArrayTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
@@ -256,7 +255,7 @@ public abstract class AbstractSszListSchema<
         node.hashTreeRoot(),
         rootGIndex,
         1,
-        new Bytes32[] {vectorNode.hashTreeRoot(), lengthNode.hashTreeRoot()});
+        new Bytes[] {vectorNode.hashTreeRoot(), lengthNode.hashTreeRoot()});
   }
 
   private void storeVectorNodes(
@@ -317,16 +316,16 @@ public abstract class AbstractSszListSchema<
 
   @Override
   public TreeNode loadBackingNodes(
-      final TreeNodeSource nodeSource, final Bytes32 rootHash, final long rootGIndex) {
-    if (TreeUtil.ZERO_TREES_BY_ROOT.containsKey(rootHash) || rootHash.equals(Bytes32.ZERO)) {
+      final TreeNodeSource nodeSource, final Bytes rootHash, final long rootGIndex) {
+    if (TreeUtil.ZERO_TREES_BY_ROOT.containsKey(rootHash) || rootHash.isZero()) {
       return getDefaultTree();
     }
     final CompressedBranchInfo branchData = nodeSource.loadBranchNode(rootHash, rootGIndex);
     checkState(
         branchData.getChildren().length == 2, "List root node must have exactly two children");
     checkState(branchData.getDepth() == 1, "List root node must have depth of 1");
-    final Bytes32 vectorHash = branchData.getChildren()[0];
-    final Bytes32 lengthHash = branchData.getChildren()[1];
+    final Bytes vectorHash = branchData.getChildren()[0];
+    final Bytes lengthHash = branchData.getChildren()[1];
     final int length =
         nodeSource
             .loadLeafNode(lengthHash, GIndexUtil.gIdxRightGIndex(rootGIndex))

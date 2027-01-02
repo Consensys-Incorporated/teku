@@ -75,7 +75,7 @@ public class SszCompositeListTest {
 
         @Override
         public TreeNode loadBackingNodes(
-            final TreeNodeSource nodeSource, final Bytes32 rootHash, final long rootGIndex) {
+            final TreeNodeSource nodeSource, final Bytes rootHash, final long rootGIndex) {
           return null;
         }
 

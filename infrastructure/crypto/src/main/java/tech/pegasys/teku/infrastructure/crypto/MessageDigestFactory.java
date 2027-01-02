@@ -26,6 +26,7 @@ public class MessageDigestFactory {
 
   public static final String SHA_256 = "SHA-256";
   public static final String KECCAK_256 = "KECCAK-256";
+  public static final String KECCAK_384 = "KECCAK-384";
   private static final Provider BOUNCY_CASTLE_PROVIDER = new BouncyCastleProvider();
   private static final Provider SHA_256_SECURITY_PROVIDER = selectSha256SecurityProvider();
 
@@ -44,6 +45,15 @@ public class MessageDigestFactory {
       return MessageDigest.getInstance(KECCAK_256, BOUNCY_CASTLE_PROVIDER);
     } catch (final NoSuchAlgorithmException e) {
       throw new IllegalStateException("KECCAK-256 algorithm not available", e);
+    }
+  }
+
+  @SuppressWarnings("DoNotInvokeMessageDigestDirectly")
+  public static MessageDigest createKeccak384() {
+    try {
+      return MessageDigest.getInstance(KECCAK_384, BOUNCY_CASTLE_PROVIDER);
+    } catch (final NoSuchAlgorithmException e) {
+      throw new IllegalStateException("KECCAK-384 algorithm not available", e);
     }
   }
 

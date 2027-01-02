@@ -15,7 +15,7 @@ package tech.pegasys.teku.infrastructure.ssz.schema;
 
 import java.util.List;
 import java.util.function.BiFunction;
-import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes;
 import tech.pegasys.teku.infrastructure.ssz.SszContainer;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
 import tech.pegasys.teku.infrastructure.ssz.impl.SszContainerImpl;
@@ -137,7 +137,7 @@ public interface SszContainerSchema<C extends SszContainer> extends SszComposite
 
   @Override
   default TreeNode loadBackingNodes(
-      final TreeNodeSource nodeSource, final Bytes32 rootHash, final long rootGIndex) {
+      final TreeNodeSource nodeSource, final Bytes rootHash, final long rootGIndex) {
     final long lastUsefulGIndex =
         GIndexUtil.gIdxChildGIndex(rootGIndex, maxChunks() - 1, treeDepth());
     return LoadingUtil.loadNodesToDepth(
@@ -151,7 +151,7 @@ public interface SszContainerSchema<C extends SszContainer> extends SszComposite
   }
 
   private TreeNode loadChildNode(
-      final TreeNodeSource nodeSource, final Bytes32 childHash, final long childGIndex) {
+      final TreeNodeSource nodeSource, final Bytes childHash, final long childGIndex) {
     final int childIndex = GIndexUtil.gIdxChildIndexFromGIndex(childGIndex, treeDepth());
     return getChildSchema(childIndex).loadBackingNodes(nodeSource, childHash, childGIndex);
   }

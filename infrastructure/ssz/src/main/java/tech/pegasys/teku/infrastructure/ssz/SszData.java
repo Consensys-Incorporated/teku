@@ -15,7 +15,6 @@ package tech.pegasys.teku.infrastructure.ssz;
 
 import java.io.OutputStream;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszOutputStreamWriter;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszWriter;
@@ -49,7 +48,7 @@ public interface SszData extends Merkleizable, SimpleOffsetSerializable {
   TreeNode getBackingNode();
 
   @Override
-  default Bytes32 hashTreeRoot() {
+  default Bytes hashTreeRoot() {
     return getBackingNode().hashTreeRoot();
   }
 

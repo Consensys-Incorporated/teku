@@ -19,7 +19,6 @@ import static tech.pegasys.teku.infrastructure.ssz.tree.TreeUtil.bitsCeilToBytes
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszPrimitiveSchema;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
 import tech.pegasys.teku.infrastructure.ssz.tree.BranchNode;
@@ -27,6 +26,7 @@ import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil;
 import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil.NodeRelation;
 import tech.pegasys.teku.infrastructure.ssz.tree.LazyBranchNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafNode;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszHashProfile;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNodeSource;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNodeSource.CompressedBranchInfo;
@@ -36,7 +36,7 @@ public class LoadingUtil {
 
   public static TreeNode loadNodesToDepth(
       final TreeNodeSource nodeSource,
-      final Bytes32 rootHash,
+      final Bytes rootHash,
       final long rootGIndex,
       final int depthToLoad,
       final TreeNode defaultTree,
@@ -75,7 +75,7 @@ public class LoadingUtil {
         rootHash,
         branchDepth,
         depthToLoad);
-    final Bytes32[] childHashes = rootBranchInfo.getChildren();
+    final Bytes[] childHashes = rootBranchInfo.getChildren();
     final List<TreeNode> children = new ArrayList<>(childHashes.length);
 
     // Walk through child hashes in pairs and create the branch nodes for the level above them
@@ -85,8 +85,8 @@ public class LoadingUtil {
       final long branchNodeGIndex =
           GIndexUtil.gIdxChildGIndex(GIndexUtil.SELF_G_INDEX, childIndex / 2, buildNodesAtDepth);
       final long composedBranchNodeGIndex = GIndexUtil.gIdxCompose(rootGIndex, branchNodeGIndex);
-      final Bytes32 leftHash = childHashes[childIndex];
-      final Bytes32 rightHash;
+      final Bytes leftHash = childHashes[childIndex];
+      final Bytes rightHash;
       if (childIndex + 1 < childHashes.length) {
         rightHash = childHashes[childIndex + 1];
       } else {
@@ -156,7 +156,7 @@ public class LoadingUtil {
     // Both children of a zero tree are the zero tree one level down. Their hash can't be taken
     // from the default tree: a list's default tree has empty leaves in place of its elements, so
     // it has a zero hash where a composite element's hash is the root of a zero tree.
-    final Bytes32 childHash = zeroTree.get(GIndexUtil.LEFT_CHILD_G_INDEX).hashTreeRoot();
+    final Bytes childHash = zeroTree.get(GIndexUtil.LEFT_CHILD_G_INDEX).hashTreeRoot();
     final TreeNode defaultLeftNode = defaultTree.get(GIndexUtil.LEFT_CHILD_G_INDEX);
     final TreeNode leftNode =
         loadNodesToDepth(
@@ -182,7 +182,7 @@ public class LoadingUtil {
 
   static TreeNode loadCollectionChild(
       final TreeNodeSource childNodeSource,
-      final Bytes32 childHash,
+      final Bytes childHash,
       final long childGIndex,
       final int length,
       final int elementsPerChunk,
@@ -190,22 +190,25 @@ public class LoadingUtil {
       final SszSchema<?> elementSchema) {
     if (elementSchema.isPrimitive()) {
       final Bytes data = childNodeSource.loadLeafNode(childHash, childGIndex);
-      if (data.size() > Bytes32.SIZE) {
+      if (data.size() > LeafNode.MAX_BYTE_SIZE) {
         return LeafNode.create(data);
       } else {
         // Potentially need to trim the data
+        final int bitsSize = ((SszPrimitiveSchema<?, ?>) elementSchema).getBitsSize();
+        final int fullNodeBytes = SszHashProfile.bytesPerChunk(bitsSize);
+        final Bytes fullNodeData =
+            data.size() > fullNodeBytes ? data.slice(0, fullNodeBytes) : data;
         final int fullNodeCount = length / elementsPerChunk;
         int lastNodeElementCount = length % elementsPerChunk;
         if (lastNodeElementCount == 0) {
-          return createLeaf(data);
+          return createLeaf(fullNodeData);
         }
         final long lastNodeGIndex =
             GIndexUtil.gIdxChildGIndex(childGIndex >>> treeDepth, fullNodeCount, treeDepth);
         if (lastNodeGIndex != childGIndex) {
-          return createLeaf(data);
+          return createLeaf(fullNodeData);
         }
         // Need to trim the data
-        final int bitsSize = ((SszPrimitiveSchema<?, ?>) elementSchema).getBitsSize();
         int lastNodeSizeBytes = bitsCeilToBytes(lastNodeElementCount * bitsSize);
         return createLeaf(data.slice(0, lastNodeSizeBytes));
       }
@@ -219,7 +222,7 @@ public class LoadingUtil {
   }
 
   static LeafNode createLeaf(final Bytes data) {
-    if (data.size() < Bytes32.SIZE && data.isZero()) {
+    if (data.size() < LeafNode.MAX_BYTE_SIZE && data.isZero()) {
       return LeafNode.ZERO_LEAVES[data.size()];
     } else {
       return LeafNode.create(data);
@@ -227,6 +230,6 @@ public class LoadingUtil {
   }
 
   public interface ChildLoader {
-    TreeNode loadChild(TreeNodeSource nodeSource, Bytes32 childHash, long childGIndex);
+    TreeNode loadChild(TreeNodeSource nodeSource, Bytes childHash, long childGIndex);
   }
 }

@@ -29,7 +29,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.MutableBytes;
-import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import tech.pegasys.teku.infrastructure.crypto.MerkleHasher;
 import tech.pegasys.teku.infrastructure.ssz.schema.SszSchema;
 
 /**
@@ -184,7 +184,8 @@ public class SszNodeTemplate {
     checkArgument(off == leafPos.getLength());
   }
 
-  public byte[] calculateHashTreeRootRaw(final Bytes ssz, final int offset, final Sha256 sha256) {
+  public byte[] calculateHashTreeRootRaw(
+      final Bytes ssz, final int offset, final MerkleHasher sha256) {
     return binaryTraverse(
         SELF_G_INDEX,
         defaultTree,
@@ -192,7 +193,7 @@ public class SszNodeTemplate {
           @Override
           public byte[] visitLeaf(final long gIndex, final LeafNode node) {
             final Location location = gIdxToLoc.get(gIndex);
-            final byte[] result = new byte[32];
+            final byte[] result = new byte[LeafNode.MAX_BYTE_SIZE];
             final int srcOffset = offset + location.getOffset();
             final int length = location.getLength();
             for (int i = 0; i < length; i++) {

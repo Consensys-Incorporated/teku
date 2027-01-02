@@ -28,7 +28,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.ssz.collections.SszBitlist;
 import tech.pegasys.teku.infrastructure.ssz.collections.impl.SszProgressiveBitlistImpl;
@@ -46,6 +45,7 @@ import tech.pegasys.teku.infrastructure.ssz.tree.BranchNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.ProgressiveTreeUtil;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszHashProfile;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNodeSource;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNodeSource.CompressedBranchInfo;
@@ -63,7 +63,7 @@ import tech.pegasys.teku.infrastructure.ssz.tree.TreeUtil;
  */
 public class SszProgressiveBitlistSchema implements SszBitlistSchema<SszBitlist> {
 
-  private static final int ELEMENTS_PER_CHUNK = 256;
+  private static final int ELEMENTS_PER_CHUNK = SszHashProfile.CHUNK_BITS;
 
   private final TreeNode defaultTree;
   private final DeserializableTypeDefinition<SszBitlist> jsonTypeDefinition;
@@ -303,13 +303,13 @@ public class SszProgressiveBitlistSchema implements SszBitlistSchema<SszBitlist>
         node.hashTreeRoot(),
         rootGIndex,
         1,
-        new Bytes32[] {dataTree.hashTreeRoot(), lengthNode.hashTreeRoot()});
+        new Bytes[] {dataTree.hashTreeRoot(), lengthNode.hashTreeRoot()});
   }
 
   @Override
   public TreeNode loadBackingNodes(
-      final TreeNodeSource nodeSource, final Bytes32 rootHash, final long rootGIndex) {
-    if (TreeUtil.ZERO_TREES_BY_ROOT.containsKey(rootHash) || rootHash.equals(Bytes32.ZERO)) {
+      final TreeNodeSource nodeSource, final Bytes rootHash, final long rootGIndex) {
+    if (TreeUtil.ZERO_TREES_BY_ROOT.containsKey(rootHash) || rootHash.isZero()) {
       return getDefaultTree();
     }
 
@@ -318,8 +318,8 @@ public class SszProgressiveBitlistSchema implements SszBitlistSchema<SszBitlist>
         branchData.getChildren().length == 2, "List root node must have exactly two children");
     checkState(branchData.getDepth() == 1, "List root node must have depth of 1");
 
-    final Bytes32 dataHash = branchData.getChildren()[0];
-    final Bytes32 lengthHash = branchData.getChildren()[1];
+    final Bytes dataHash = branchData.getChildren()[0];
+    final Bytes lengthHash = branchData.getChildren()[1];
     final int length =
         nodeSource
             .loadLeafNode(lengthHash, GIndexUtil.gIdxRightGIndex(rootGIndex))
@@ -368,7 +368,7 @@ public class SszProgressiveBitlistSchema implements SszBitlistSchema<SszBitlist>
 
   private TreeNode loadProgressiveDataTree(
       final TreeNodeSource nodeSource,
-      final Bytes32 dataHash,
+      final Bytes dataHash,
       final long dataRootGIndex,
       final int totalChunks) {
     return ProgressiveTreeUtil.loadProgressiveSpine(
@@ -382,7 +382,7 @@ public class SszProgressiveBitlistSchema implements SszBitlistSchema<SszBitlist>
 
   private TreeNode loadLevelSubtree(
       final TreeNodeSource nodeSource,
-      final Bytes32 levelHash,
+      final Bytes levelHash,
       final long levelGIndex,
       final int chunksInLevel,
       final int depth) {

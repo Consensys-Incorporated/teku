@@ -21,7 +21,6 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableArrayTypeDefinition;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
@@ -37,6 +36,7 @@ import tech.pegasys.teku.infrastructure.ssz.sos.SszReader;
 import tech.pegasys.teku.infrastructure.ssz.sos.SszWriter;
 import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil;
 import tech.pegasys.teku.infrastructure.ssz.tree.LeafNode;
+import tech.pegasys.teku.infrastructure.ssz.tree.SszHashProfile;
 import tech.pegasys.teku.infrastructure.ssz.tree.SszSuperNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNode;
 import tech.pegasys.teku.infrastructure.ssz.tree.TreeNodeSource;
@@ -108,7 +108,9 @@ public abstract class AbstractSszVectorSchema<
       int lastNodeElementCount = getLength() % getElementsPerChunk();
       int lastNodeSizeBytes = bitsCeilToBytes(lastNodeElementCount * getSszElementBitSize());
       Stream<TreeNode> fullZeroNodes =
-          Stream.<TreeNode>generate(() -> LeafNode.ZERO_LEAVES[32]).limit(fullZeroNodesCount);
+          Stream.<TreeNode>generate(
+                  () -> LeafNode.ZERO_LEAVES[SszHashProfile.bytesPerChunk(getSszElementBitSize())])
+              .limit(fullZeroNodesCount);
       Stream<TreeNode> lastZeroNode =
           lastNodeSizeBytes > 0
               ? Stream.of(LeafNode.ZERO_LEAVES[lastNodeSizeBytes])
@@ -182,7 +184,7 @@ public abstract class AbstractSszVectorSchema<
 
   @Override
   public TreeNode loadBackingNodes(
-      final TreeNodeSource nodeSource, final Bytes32 rootHash, final long rootGIndex) {
+      final TreeNodeSource nodeSource, final Bytes rootHash, final long rootGIndex) {
     final long lastUsefulGIndex =
         GIndexUtil.gIdxChildGIndex(rootGIndex, maxChunks() - 1, treeDepth());
     return LoadingUtil.loadNodesToDepth(
@@ -196,7 +198,7 @@ public abstract class AbstractSszVectorSchema<
   }
 
   private TreeNode loadChildNode(
-      final TreeNodeSource nodeSource, final Bytes32 childHash, final long childGIndex) {
+      final TreeNodeSource nodeSource, final Bytes childHash, final long childGIndex) {
     return LoadingUtil.loadCollectionChild(
         nodeSource,
         childHash,

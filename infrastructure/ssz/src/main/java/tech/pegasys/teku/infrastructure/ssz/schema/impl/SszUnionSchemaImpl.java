@@ -24,7 +24,6 @@ import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableObjectTypeDefinitionBuilder;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
@@ -234,13 +233,13 @@ public abstract class SszUnionSchemaImpl<SszUnionT extends SszUnion>
         node.hashTreeRoot(),
         rootGIndex,
         1,
-        new Bytes32[] {valueNode.hashTreeRoot(), selectorNode.hashTreeRoot()});
+        new Bytes[] {valueNode.hashTreeRoot(), selectorNode.hashTreeRoot()});
   }
 
   @Override
   public TreeNode loadBackingNodes(
-      final TreeNodeSource nodeSource, final Bytes32 rootHash, final long rootGIndex) {
-    if (TreeUtil.ZERO_TREES_BY_ROOT.containsKey(rootHash) || rootHash.equals(Bytes32.ZERO)) {
+      final TreeNodeSource nodeSource, final Bytes rootHash, final long rootGIndex) {
+    if (TreeUtil.ZERO_TREES_BY_ROOT.containsKey(rootHash) || rootHash.isZero()) {
       return getDefaultTree();
     }
 
@@ -248,8 +247,8 @@ public abstract class SszUnionSchemaImpl<SszUnionT extends SszUnion>
     checkState(
         branchData.getChildren().length == 2, "Union root node must have exactly two children");
     checkState(branchData.getDepth() == 1, "Union root node must have depth of 1");
-    final Bytes32 valueHash = branchData.getChildren()[0];
-    final Bytes32 selectorHash = branchData.getChildren()[1];
+    final Bytes valueHash = branchData.getChildren()[0];
+    final Bytes selectorHash = branchData.getChildren()[1];
     final int selector =
         nodeSource
             .loadLeafNode(selectorHash, GIndexUtil.gIdxRightGIndex(rootGIndex))

@@ -22,7 +22,6 @@ import java.nio.ByteOrder;
 import java.util.Optional;
 import java.util.function.Supplier;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableObjectTypeDefinitionBuilder;
 import tech.pegasys.teku.infrastructure.json.types.DeserializableTypeDefinition;
 import tech.pegasys.teku.infrastructure.ssz.SszData;
@@ -218,13 +217,13 @@ public class SszOptionalSchemaImpl<ElementDataT extends SszData>
         node.hashTreeRoot(),
         rootGIndex,
         1,
-        new Bytes32[] {valueNode.hashTreeRoot(), optionalNode.hashTreeRoot()});
+        new Bytes[] {valueNode.hashTreeRoot(), optionalNode.hashTreeRoot()});
   }
 
   @Override
   public TreeNode loadBackingNodes(
-      final TreeNodeSource nodeSource, final Bytes32 rootHash, final long rootGIndex) {
-    if (TreeUtil.ZERO_TREES_BY_ROOT.containsKey(rootHash) || rootHash.equals(Bytes32.ZERO)) {
+      final TreeNodeSource nodeSource, final Bytes rootHash, final long rootGIndex) {
+    if (TreeUtil.ZERO_TREES_BY_ROOT.containsKey(rootHash) || rootHash.isZero()) {
       return getDefaultTree();
     }
 
@@ -232,8 +231,8 @@ public class SszOptionalSchemaImpl<ElementDataT extends SszData>
     checkState(
         branchData.getChildren().length == 2, "Optional root node must have exactly two child");
     checkState(branchData.getDepth() == 1, "Optional root node must have depth of 1");
-    final Bytes32 valueHash = branchData.getChildren()[0];
-    final Bytes32 optionalHash = branchData.getChildren()[1];
+    final Bytes valueHash = branchData.getChildren()[0];
+    final Bytes optionalHash = branchData.getChildren()[1];
     final int isPresent =
         nodeSource
             .loadLeafNode(optionalHash, GIndexUtil.gIdxRightGIndex(rootGIndex))

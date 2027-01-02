@@ -19,6 +19,7 @@ import static tech.pegasys.teku.infrastructure.ssz.schema.TreeNodeAssert.assertT
 
 import java.util.List;
 import org.apache.tuweni.bytes.Bytes;
+import org.apache.tuweni.bytes.Bytes32;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -367,7 +368,8 @@ public class SszProgressiveContainerSchemaTest {
   @ValueSource(ints = {1, 5, 15})
   void storeAndLoadBackingNodes_fieldsWithZeroTreeRoots(final int maxBranchLevelsSkipped) {
     // Non-default values that are, or hash to, the root of a zero tree
-    final SszBytes32 zeroTreeRoot = SszBytes32.of(TreeUtil.ZERO_TREES[1].hashTreeRoot());
+    final SszBytes32 zeroTreeRoot =
+        SszBytes32.of(Bytes32.wrap(TreeUtil.ZERO_TREES[1].hashTreeRoot().slice(0, Bytes32.SIZE)));
     final SszBytes32VectorSchema<?> pairSchema = SszBytes32VectorSchema.create(2);
     final SszContainerSchema<SszContainer> schema =
         SszContainerSchema.createProgressive(

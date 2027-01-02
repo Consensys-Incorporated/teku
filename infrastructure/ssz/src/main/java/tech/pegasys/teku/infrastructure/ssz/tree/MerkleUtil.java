@@ -18,7 +18,7 @@ import com.google.common.collect.Lists;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes;
 
 public class MerkleUtil {
 
@@ -27,7 +27,7 @@ public class MerkleUtil {
    * https://github.com/ethereum/consensus-specs/blob/master/ssz/merkle-proofs.md#merkle-multiproofs
    * for more info on merkle proofs.
    */
-  public static List<Bytes32> constructMerkleProof(
+  public static List<Bytes> constructMerkleProof(
       final TreeNode root, final long leafGeneralizedIndex) {
     if (leafGeneralizedIndex <= 1) {
       // Nothing to prove or invalid index.
@@ -37,7 +37,7 @@ public class MerkleUtil {
     List<Long> rootToLeafPath = getPathToNode(leafGeneralizedIndex);
 
     // The sibling of every node along the path is part of the proof.
-    List<Bytes32> proof = new ArrayList<>();
+    List<Bytes> proof = new ArrayList<>();
 
     for (int i = 0; i < rootToLeafPath.size() - 1; i++) {
       long currentNodeIndex = rootToLeafPath.get(i);

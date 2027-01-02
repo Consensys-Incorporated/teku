@@ -16,22 +16,21 @@ package tech.pegasys.teku.infrastructure.ssz.tree;
 import com.google.common.base.Suppliers;
 import java.util.function.Supplier;
 import org.apache.commons.lang3.tuple.Pair;
-import org.apache.tuweni.bytes.Bytes32;
-import tech.pegasys.teku.infrastructure.crypto.Hash;
-import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import org.apache.tuweni.bytes.Bytes;
+import tech.pegasys.teku.infrastructure.crypto.MerkleHasher;
 
 public class LazyBranchNode implements BranchNode {
-  private volatile Bytes32 cachedHash;
-  private final Bytes32 leftRoot;
-  private final Bytes32 rightRoot;
+  private volatile Bytes cachedHash;
+  private final Bytes leftRoot;
+  private final Bytes rightRoot;
 
   private final Supplier<TreeNode> leftLoader;
   private final Supplier<TreeNode> rightLoader;
 
   private LazyBranchNode(
-      final Bytes32 hashTreeRoot,
-      final Bytes32 leftRoot,
-      final Bytes32 rightRoot,
+      final Bytes hashTreeRoot,
+      final Bytes leftRoot,
+      final Bytes rightRoot,
       final Supplier<TreeNode> leftLoader,
       final Supplier<TreeNode> rightLoader) {
     this.cachedHash = hashTreeRoot;
@@ -43,8 +42,8 @@ public class LazyBranchNode implements BranchNode {
   }
 
   private LazyBranchNode(
-      final Bytes32 leftRoot,
-      final Bytes32 rightRoot,
+      final Bytes leftRoot,
+      final Bytes rightRoot,
       final Supplier<TreeNode> leftLoader,
       final Supplier<TreeNode> rightLoader) {
     this.leftRoot = leftRoot;
@@ -54,17 +53,17 @@ public class LazyBranchNode implements BranchNode {
   }
 
   public static LazyBranchNode createWithKnownHash(
-      final Bytes32 hashTreeRoot,
-      final Bytes32 leftRoot,
-      final Bytes32 rightRoot,
+      final Bytes hashTreeRoot,
+      final Bytes leftRoot,
+      final Bytes rightRoot,
       final Supplier<TreeNode> leftLoader,
       final Supplier<TreeNode> rightLoader) {
     return new LazyBranchNode(hashTreeRoot, leftRoot, rightRoot, leftLoader, rightLoader);
   }
 
   public static LazyBranchNode createWithUnknownHash(
-      final Bytes32 leftRoot,
-      final Bytes32 rightRoot,
+      final Bytes leftRoot,
+      final Bytes rightRoot,
       final Supplier<TreeNode> leftLoader,
       final Supplier<TreeNode> rightLoader) {
     return new LazyBranchNode(
@@ -92,20 +91,20 @@ public class LazyBranchNode implements BranchNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot() {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot() {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
-      cachedHash = Hash.sha256(leftRoot, rightRoot);
+      cachedHash = SszHashProfile.hasher().wrappedDigest(leftRoot, rightRoot);
       this.cachedHash = cachedHash;
     }
     return cachedHash;
   }
 
   @Override
-  public Bytes32 hashTreeRoot(final Sha256 sha256) {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot(final MerkleHasher sha256) {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
-      cachedHash = Bytes32.wrap(sha256.digest(leftRoot, rightRoot));
+      cachedHash = Bytes.wrap(sha256.digest(leftRoot, rightRoot));
       this.cachedHash = cachedHash;
     }
     return cachedHash;

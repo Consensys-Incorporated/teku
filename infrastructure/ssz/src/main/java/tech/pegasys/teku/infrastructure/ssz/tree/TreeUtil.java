@@ -21,7 +21,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import org.apache.tuweni.bytes.Bytes;
-import org.apache.tuweni.bytes.Bytes32;
 
 /** Misc Backing binary tree utils */
 public class TreeUtil {
@@ -53,12 +52,12 @@ public class TreeUtil {
 
   @VisibleForTesting public static final TreeNode[] ZERO_TREES;
 
-  public static final ImmutableMap<Bytes32, TreeNode> ZERO_TREES_BY_ROOT;
+  public static final ImmutableMap<Bytes, TreeNode> ZERO_TREES_BY_ROOT;
 
   static {
     ZERO_TREES = new TreeNode[64];
     ZERO_TREES[0] = LeafNode.EMPTY_LEAF;
-    final ImmutableMap.Builder<Bytes32, TreeNode> mapBuilder = ImmutableMap.builder();
+    final ImmutableMap.Builder<Bytes, TreeNode> mapBuilder = ImmutableMap.builder();
     for (int i = 1; i < ZERO_TREES.length; i++) {
       ZERO_TREES[i] = new ZeroBranchNode(ZERO_TREES[i - 1], ZERO_TREES[i - 1], i);
       mapBuilder.put(ZERO_TREES[i].hashTreeRoot(), ZERO_TREES[i]); // pre-cache

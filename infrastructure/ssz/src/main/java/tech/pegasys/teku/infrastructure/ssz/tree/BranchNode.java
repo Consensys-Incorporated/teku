@@ -17,9 +17,9 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
 
 import java.util.function.Function;
-import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes;
 import org.jetbrains.annotations.NotNull;
-import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import tech.pegasys.teku.infrastructure.crypto.MerkleHasher;
 import tech.pegasys.teku.infrastructure.ssz.tree.GIndexUtil.NodeRelation;
 
 /**
@@ -61,10 +61,10 @@ public interface BranchNode extends TreeNode {
   BranchNode rebind(boolean left, TreeNode newNode);
 
   @Override
-  default Bytes32 hashTreeRoot(final Sha256 sha256) {
-    final Bytes32 leftRoot = left().hashTreeRoot(sha256);
-    final Bytes32 rightRoot = right().hashTreeRoot(sha256);
-    return Bytes32.wrap(sha256.digest(leftRoot, rightRoot));
+  default Bytes hashTreeRoot(final MerkleHasher sha256) {
+    final Bytes leftRoot = left().hashTreeRoot(sha256);
+    final Bytes rightRoot = right().hashTreeRoot(sha256);
+    return Bytes.wrap(sha256.digest(leftRoot, rightRoot));
   }
 
   @NotNull

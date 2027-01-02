@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes;
 import org.junit.jupiter.api.Test;
 
 public class MerkleUtilTest {
@@ -27,7 +27,7 @@ public class MerkleUtilTest {
   @Test
   void testEmptyProof() {
     TreeNode root = TreeUtil.createTree(Collections.singletonList(TreeTest.newTestLeaf(1)));
-    List<Bytes32> proof = MerkleUtil.constructMerkleProof(root, GIndexUtil.SELF_G_INDEX);
+    List<Bytes> proof = MerkleUtil.constructMerkleProof(root, GIndexUtil.SELF_G_INDEX);
 
     assertThat(proof).isEqualTo(Collections.emptyList());
   }
@@ -37,8 +37,8 @@ public class MerkleUtilTest {
     List<LeafNode> leaves = Arrays.asList(TreeTest.newTestLeaf(2), TreeTest.newTestLeaf(3));
     TreeNode root = TreeUtil.createTree(leaves);
 
-    List<Bytes32> proofExpected = Collections.singletonList(root.get(0b11).hashTreeRoot());
-    List<Bytes32> proofActual = MerkleUtil.constructMerkleProof(root, 0b10);
+    List<Bytes> proofExpected = Collections.singletonList(root.get(0b11).hashTreeRoot());
+    List<Bytes> proofActual = MerkleUtil.constructMerkleProof(root, 0b10);
 
     assertThat(proofActual).isEqualTo(proofExpected);
   }
@@ -55,12 +55,12 @@ public class MerkleUtilTest {
             TreeTest.newTestLeaf(12));
     TreeNode root = TreeUtil.createTree(leaves);
 
-    List<Bytes32> proofExpected =
+    List<Bytes> proofExpected =
         Arrays.asList(
             root.get(0b1011).hashTreeRoot(),
             root.get(0b100).hashTreeRoot(),
             root.get(0b11).hashTreeRoot());
-    List<Bytes32> proofActual = MerkleUtil.constructMerkleProof(root, 0b1010);
+    List<Bytes> proofActual = MerkleUtil.constructMerkleProof(root, 0b1010);
 
     assertThat(proofActual).isEqualTo(proofExpected);
   }
@@ -77,12 +77,12 @@ public class MerkleUtilTest {
             TreeTest.newTestLeaf(12));
     TreeNode root = TreeUtil.createTree(leaves);
 
-    List<Bytes32> proofExpected =
+    List<Bytes> proofExpected =
         Arrays.asList(
             root.get(0b1101).hashTreeRoot(),
             root.get(0b111).hashTreeRoot(),
             root.get(0b10).hashTreeRoot());
-    List<Bytes32> proofActual = MerkleUtil.constructMerkleProof(root, 0b1100);
+    List<Bytes> proofActual = MerkleUtil.constructMerkleProof(root, 0b1100);
 
     assertThat(proofActual).isEqualTo(proofExpected);
   }

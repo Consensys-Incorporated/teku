@@ -16,9 +16,9 @@ package tech.pegasys.teku.infrastructure.ssz.tree;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import org.apache.commons.lang3.tuple.Pair;
-import org.apache.tuweni.bytes.Bytes32;
+import org.apache.tuweni.bytes.Bytes;
 import org.jetbrains.annotations.NotNull;
-import tech.pegasys.teku.infrastructure.crypto.Sha256;
+import tech.pegasys.teku.infrastructure.crypto.MerkleHasher;
 
 /// Compact representation of a subtree of depth `depth` whose only non-zero content is a single
 /// child subtree of depth `childDepth` occupying the leftmost position. It is equivalent to a
@@ -48,7 +48,7 @@ public class ZeroPaddedSpineNode implements BranchNode {
   private final TreeNode child;
   private final int childDepth;
   private final int depth;
-  private volatile Bytes32 cachedHash = null;
+  private volatile Bytes cachedHash = null;
 
   private ZeroPaddedSpineNode(final TreeNode child, final int childDepth, final int depth) {
     this.child = child;
@@ -98,8 +98,8 @@ public class ZeroPaddedSpineNode implements BranchNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot() {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot() {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
       cachedHash = BranchNode.super.hashTreeRoot();
       this.cachedHash = cachedHash;
@@ -108,12 +108,12 @@ public class ZeroPaddedSpineNode implements BranchNode {
   }
 
   @Override
-  public Bytes32 hashTreeRoot(final Sha256 sha256) {
-    Bytes32 cachedHash = this.cachedHash;
+  public Bytes hashTreeRoot(final MerkleHasher sha256) {
+    Bytes cachedHash = this.cachedHash;
     if (cachedHash == null) {
-      Bytes32 root = child.hashTreeRoot(sha256);
+      Bytes root = child.hashTreeRoot(sha256);
       for (int level = childDepth; level < depth; level++) {
-        root = Bytes32.wrap(sha256.digest(root, TreeUtil.ZERO_TREES[level].hashTreeRoot()));
+        root = Bytes.wrap(sha256.digest(root, TreeUtil.ZERO_TREES[level].hashTreeRoot()));
       }
       cachedHash = root;
       this.cachedHash = cachedHash;
